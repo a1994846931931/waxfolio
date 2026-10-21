@@ -1,0 +1,24 @@
+# Internal working notes (not for public remotes)
+inner-docs/
+
+# Local secrets & runtime
+.env
+.env.*
+!.env.example
+
+# Dependencies & build
+node_modules/
+dist/
+coverage/
+
+# App data & logs (local / server)
+data/
+logs/
+uploads/
+*.log
+*.tar.gz
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
