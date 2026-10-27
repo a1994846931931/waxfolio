@@ -7,15 +7,18 @@ import {
   getFile,
   listFiles,
   removeFile,
+  updateFile,
+  type FilePatch,
   type FileRecord,
+  type ListFilesOptions,
 } from './catalog.js'
 
 function blobPath(id: string): string {
   return path.join(config.blobsDir, `${id}.sfb`)
 }
 
-export function listStoredFiles(): FileRecord[] {
-  return listFiles()
+export function listStoredFiles(opts?: ListFilesOptions): FileRecord[] {
+  return listFiles(opts)
 }
 
 export function getStoredFile(id: string): FileRecord | undefined {
@@ -35,13 +38,16 @@ export function storePdf(params: {
   fs.writeFileSync(tmp, encrypted)
   fs.renameSync(tmp, target)
 
+  const now = new Date().toISOString()
   const record: FileRecord = {
     id: params.id,
     originalName: params.originalName,
     mimeType,
     size: params.plaintext.length,
     contentSha256,
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
+    visible: true,
   }
   try {
     addFile(record)
@@ -50,6 +56,10 @@ export function storePdf(params: {
     throw err
   }
   return record
+}
+
+export function patchStoredFile(id: string, patch: FilePatch): FileRecord | undefined {
+  return updateFile(id, patch)
 }
 
 export function readDecrypted(id: string): { record: FileRecord; data: Buffer } {

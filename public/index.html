@@ -25,6 +25,10 @@
             <button type="button" class="btn btn-ghost" id="refreshBtn" title="刷新">刷新</button>
           </div>
           <div class="sidebar-scroll">
+            <label class="search-field">
+              <span class="visually-hidden">搜索</span>
+              <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
+            </label>
             <div class="tree-label">全部文件</div>
             <ul class="tree-files" id="fileList"></ul>
             <div class="sidebar-empty" id="treeEmpty" hidden>还没有文件。去「管理」上传第一份 PDF。</div>
@@ -61,6 +65,7 @@
         contentUrl,
         fetchPublicConfig,
         formatSize,
+        getFile,
         href,
         listFiles,
         renderPdfPages,
@@ -89,6 +94,7 @@
       let files = []
       let watermarkLabel = '内部预览'
       let renderSeq = 0
+      const sideSearch = document.getElementById('sideSearch')
 
       function showDesert(show) {
         els.desert.hidden = !show
@@ -106,12 +112,25 @@
         }
       }
 
+      function visibleFiles() {
+        const q = (sideSearch.value || '').trim().toLowerCase()
+        if (!q) return files
+        return files.filter((f) => f.originalName.toLowerCase().includes(q))
+      }
+
       function renderTree() {
+        const shown = visibleFiles()
         els.fileList.innerHTML = ''
         els.treeEmpty.hidden = files.length > 0
         els.openAdmin.hidden = files.length > 0
+        if (files.length > 0 && shown.length === 0) {
+          els.treeEmpty.hidden = false
+          els.treeEmpty.textContent = '没有匹配的文件。'
+        } else if (files.length === 0) {
+          els.treeEmpty.textContent = '还没有文件。去「管理」上传第一份 PDF。'
+        }
 
-        for (const f of files) {
+        for (const f of shown) {
           const li = document.createElement('li')
           const btn = document.createElement('button')
           btn.type = 'button'
@@ -168,6 +187,10 @@
         refresh().catch((e) => alert(String(e.message || e)))
       })
 
+      sideSearch.addEventListener('input', () => {
+        renderTree()
+      })
+
       els.desertCta.addEventListener('click', () => {
         els.fileList.querySelector('button')?.focus()
         document.querySelector('.sidebar')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -189,11 +212,21 @@
         .catch(() => {})
         .finally(() => {
           refresh()
-            .then(() => {
+            .then(async () => {
               const want = new URLSearchParams(location.search).get('id')
               if (!want) return
-              const f = files.find((x) => x.id === want)
-              if (f) openFile(f)
+              const listed = files.find((x) => x.id === want)
+              if (listed) {
+                openFile(listed)
+                return
+              }
+              // Admin may deep-link a hidden file; open by id without listing it.
+              try {
+                const meta = await getFile(want)
+                if (meta) openFile(meta)
+              } catch {
+                /* ignore */
+              }
             })
             .catch((e) => {
               els.treeEmpty.hidden = false

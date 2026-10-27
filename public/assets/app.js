@@ -26,20 +26,62 @@ export function formatSize(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-export async function listFiles() {
-  const res = await fetch(apiUrl(''))
+/**
+ * @param {{ includeHidden?: boolean, q?: string }} [opts]
+ */
+export async function listFiles(opts = {}) {
+  const params = new URLSearchParams()
+  if (opts.includeHidden) params.set('includeHidden', '1')
+  if (opts.q) params.set('q', opts.q)
+  const qs = params.toString()
+  const res = await fetch(apiUrl(qs ? `?${qs}` : ''))
   if (!res.ok) throw new Error('list_failed')
   const data = await res.json()
   return data.files || []
 }
 
-export async function uploadPdf(file) {
+export async function getFile(id) {
+  const res = await fetch(apiUrl(`/${id}`))
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'get_failed')
+  return data.file
+}
+
+/** Upload one or many PDFs. Returns saved records. */
+export async function uploadPdfs(files) {
+  const list = Array.from(files || [])
+  if (list.length === 0) throw new Error('file_required')
   const body = new FormData()
-  body.append('file', file)
+  for (const file of list) body.append('files', file)
   const res = await fetch(apiUrl(''), { method: 'POST', body })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'upload_failed')
+  return data.files || (data.file ? [data.file] : [])
+}
+
+/** @deprecated prefer uploadPdfs */
+export async function uploadPdf(file) {
+  const saved = await uploadPdfs([file])
+  return saved[0]
+}
+
+export async function patchFile(id, patch) {
+  const res = await fetch(apiUrl(`/${id}`), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'patch_failed')
   return data.file
+}
+
+export async function renameFile(id, originalName) {
+  return patchFile(id, { originalName })
+}
+
+export async function setFileVisible(id, visible) {
+  return patchFile(id, { visible })
 }
 
 export async function deleteFile(id) {

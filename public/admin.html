@@ -25,6 +25,10 @@
             <button type="button" class="btn btn-ghost" id="refreshBtn">刷新</button>
           </div>
           <div class="sidebar-scroll">
+            <label class="search-field">
+              <span class="visually-hidden">搜索</span>
+              <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
+            </label>
             <div class="tree-label">全部文件</div>
             <ul class="tree-files" id="fileList"></ul>
             <div class="sidebar-empty" id="treeEmpty" hidden>荒漠待开垦：上传第一份 PDF。</div>
@@ -35,15 +39,20 @@
           <div class="main-toolbar">
             <h1>文件管理</h1>
             <div class="topbar-spacer"></div>
+            <label class="search-field search-field-inline">
+              <span class="visually-hidden">搜索表格</span>
+              <input type="search" id="tableSearch" placeholder="搜索已存文件…" autocomplete="off" />
+            </label>
           </div>
           <div class="main-stage">
             <div class="admin-panel">
               <div class="admin-card">
                 <h3>上传 PDF</h3>
                 <div class="upload-row">
-                  <input id="file" type="file" accept="application/pdf,.pdf" />
+                  <input id="file" type="file" accept="application/pdf,.pdf" multiple />
                   <button type="button" class="btn btn-primary" id="uploadBtn">上传并加密保存</button>
                 </div>
+                <p class="hint">可一次选择多个 PDF，最多 20 个。</p>
                 <div class="status" id="status"></div>
               </div>
 
@@ -53,6 +62,7 @@
                   <thead>
                     <tr>
                       <th>名称</th>
+                      <th>可见</th>
                       <th>大小</th>
                       <th>时间</th>
                       <th></th>
@@ -65,12 +75,23 @@
                   <h2>您已来到知识荒漠区</h2>
                   <p>管理台空空如也。上传一份 PDF，荒漠里就会长出第一棵文件。</p>
                 </div>
+                <div class="table-empty" id="tableEmpty" hidden>没有匹配的文件。</div>
               </div>
             </div>
           </div>
         </section>
       </div>
     </div>
+
+    <dialog class="sheet" id="metaSheet">
+      <form method="dialog" class="sheet-inner">
+        <header class="sheet-head">
+          <h2>文件信息</h2>
+          <button type="submit" class="btn btn-ghost" value="close">关闭</button>
+        </header>
+        <dl class="meta-grid" id="metaGrid"></dl>
+      </form>
+    </dialog>
 
     <script type="module">
       import {
@@ -79,7 +100,9 @@
         formatSize,
         href,
         listFiles,
-        uploadPdf,
+        renameFile,
+        setFileVisible,
+        uploadPdfs,
       } from './assets/app.js'
 
       const els = {
@@ -90,47 +113,137 @@
         fileList: document.getElementById('fileList'),
         treeEmpty: document.getElementById('treeEmpty'),
         tableDesert: document.getElementById('tableDesert'),
+        tableEmpty: document.getElementById('tableEmpty'),
         desertArt: document.getElementById('desertArt'),
         refreshBtn: document.getElementById('refreshBtn'),
+        sideSearch: document.getElementById('sideSearch'),
+        tableSearch: document.getElementById('tableSearch'),
+        metaSheet: document.getElementById('metaSheet'),
+        metaGrid: document.getElementById('metaGrid'),
       }
 
       els.desertArt.innerHTML = DESERT_SVG
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
 
+      let allFiles = []
+
       function setStatus(text, isError) {
         els.status.textContent = text || ''
         els.status.classList.toggle('is-error', !!isError)
       }
 
-      function render(files) {
+      function query() {
+        return (els.tableSearch.value || els.sideSearch.value || '').trim().toLowerCase()
+      }
+
+      function filtered() {
+        const q = query()
+        if (!q) return allFiles
+        return allFiles.filter((f) => f.originalName.toLowerCase().includes(q))
+      }
+
+      function showMeta(f) {
+        const rows = [
+          ['名称', f.originalName],
+          ['ID', f.id],
+          ['可见', f.visible === false ? '隐藏' : '显示'],
+          ['类型', f.mimeType],
+          ['大小', `${formatSize(f.size)}（${f.size} 字节）`],
+          ['内容 SHA-256', f.contentSha256],
+          ['创建时间', new Date(f.createdAt).toLocaleString()],
+          ['更新时间', new Date(f.updatedAt || f.createdAt).toLocaleString()],
+        ]
+        els.metaGrid.innerHTML = ''
+        for (const [k, v] of rows) {
+          const dt = document.createElement('dt')
+          dt.textContent = k
+          const dd = document.createElement('dd')
+          dd.textContent = v
+          if (k === '内容 SHA-256' || k === 'ID') dd.className = 'mono'
+          els.metaGrid.append(dt, dd)
+        }
+        els.metaSheet.showModal()
+      }
+
+      function render() {
+        const files = filtered()
+        const hasAny = allFiles.length > 0
         els.fileList.innerHTML = ''
         els.tbody.innerHTML = ''
-        els.treeEmpty.hidden = files.length > 0
-        els.tableDesert.hidden = files.length > 0
+        els.treeEmpty.hidden = hasAny
+        els.tableDesert.hidden = hasAny
+        els.tableEmpty.hidden = !hasAny || files.length > 0
+        document.querySelector('.table').hidden = !hasAny
 
         for (const f of files) {
+          const hidden = f.visible === false
           const li = document.createElement('li')
           const btn = document.createElement('button')
           btn.type = 'button'
+          btn.className = hidden ? 'is-hidden' : ''
           btn.innerHTML = `<span class="file-name"></span>`
           btn.querySelector('.file-name').textContent = f.originalName
-          btn.addEventListener('click', () => {
-            location.href = `${href('/')}?id=${encodeURIComponent(f.id)}`
-          })
+          btn.title = hidden ? '已隐藏（读者侧不可见）' : f.originalName
+          btn.addEventListener('click', () => showMeta(f))
           li.appendChild(btn)
           els.fileList.appendChild(li)
 
           const tr = document.createElement('tr')
+          if (hidden) tr.classList.add('is-dim')
           tr.innerHTML = `
             <td class="name"></td>
             <td></td>
             <td></td>
+            <td></td>
             <td class="actions"></td>`
           tr.children[0].textContent = f.originalName
-          tr.children[1].textContent = formatSize(f.size)
-          tr.children[2].textContent = new Date(f.createdAt).toLocaleString()
-          const actions = tr.children[3]
+          const vis = document.createElement('span')
+          vis.className = hidden ? 'badge badge-muted' : 'badge'
+          vis.textContent = hidden ? '隐藏' : '显示'
+          tr.children[1].appendChild(vis)
+          tr.children[2].textContent = formatSize(f.size)
+          tr.children[3].textContent = new Date(f.createdAt).toLocaleString()
+
+          const actions = tr.children[4]
+          const metaBtn = document.createElement('button')
+          metaBtn.type = 'button'
+          metaBtn.className = 'btn btn-ghost'
+          metaBtn.textContent = '信息'
+          metaBtn.addEventListener('click', () => showMeta(f))
+
+          const renameBtn = document.createElement('button')
+          renameBtn.type = 'button'
+          renameBtn.className = 'btn btn-ghost'
+          renameBtn.textContent = '重命名'
+          renameBtn.addEventListener('click', async () => {
+            const next = prompt('新文件名', f.originalName)
+            if (next == null) return
+            const name = next.trim()
+            if (!name || name === f.originalName) return
+            try {
+              await renameFile(f.id, name)
+              setStatus(`已重命名为「${name}」`)
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
+          const hideBtn = document.createElement('button')
+          hideBtn.type = 'button'
+          hideBtn.className = 'btn btn-ghost'
+          hideBtn.textContent = hidden ? '显示' : '隐藏'
+          hideBtn.addEventListener('click', async () => {
+            try {
+              await setFileVisible(f.id, hidden)
+              setStatus(hidden ? `已显示「${f.originalName}」` : `已隐藏「${f.originalName}」`)
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
           const openBtn = document.createElement('button')
           openBtn.type = 'button'
           openBtn.className = 'btn btn-ghost'
@@ -138,6 +251,7 @@
           openBtn.addEventListener('click', () => {
             location.href = `${href('/')}?id=${encodeURIComponent(f.id)}`
           })
+
           const delBtn = document.createElement('button')
           delBtn.type = 'button'
           delBtn.className = 'btn btn-danger'
@@ -152,28 +266,35 @@
               setStatus(String(e.message || e), true)
             }
           })
-          actions.append(openBtn, delBtn)
+
+          actions.append(metaBtn, renameBtn, hideBtn, openBtn, delBtn)
           els.tbody.appendChild(tr)
         }
       }
 
       async function refresh() {
-        const files = await listFiles()
-        render(files)
+        allFiles = await listFiles({ includeHidden: true })
+        render()
+      }
+
+      function onSearchInput(source) {
+        if (source === 'side') els.tableSearch.value = els.sideSearch.value
+        else els.sideSearch.value = els.tableSearch.value
+        render()
       }
 
       els.uploadBtn.addEventListener('click', async () => {
-        const file = els.file.files && els.file.files[0]
-        if (!file) {
+        const picked = els.file.files
+        if (!picked || picked.length === 0) {
           setStatus('请先选择 PDF', true)
           return
         }
         els.uploadBtn.disabled = true
-        setStatus('上传中…')
+        setStatus(`上传中…（${picked.length} 个）`)
         try {
-          const saved = await uploadPdf(file)
+          const saved = await uploadPdfs(picked)
           els.file.value = ''
-          setStatus(`已保存：${saved.originalName}`)
+          setStatus(`已保存 ${saved.length} 个文件`)
           await refresh()
         } catch (e) {
           setStatus(String(e.message || e), true)
@@ -185,6 +306,8 @@
       els.refreshBtn.addEventListener('click', () => {
         refresh().catch((e) => setStatus(String(e.message || e), true))
       })
+      els.sideSearch.addEventListener('input', () => onSearchInput('side'))
+      els.tableSearch.addEventListener('input', () => onSearchInput('table'))
 
       refresh().catch((e) => setStatus(String(e.message || e), true))
     </script>

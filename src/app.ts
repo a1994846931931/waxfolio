@@ -18,6 +18,8 @@ export function createApp() {
 
   const base = express.Router()
 
+  base.use(express.json({ limit: '64kb' }))
+
   base.get('/health', (_req, res) => {
     res.json({ ok: true })
   })

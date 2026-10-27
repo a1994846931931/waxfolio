@@ -6,25 +6,48 @@ import {
   deleteStored,
   getStoredFile,
   listStoredFiles,
+  patchStoredFile,
   readDecrypted,
   storePdf,
 } from '../storage/blobStore.js'
+import { decodeUploadFilename } from '../util/filenameEncoding.js'
+
+const MAX_FILES_PER_UPLOAD = 20
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: config.maxUploadBytes, files: 1 },
+  limits: { fileSize: config.maxUploadBytes, files: MAX_FILES_PER_UPLOAD },
 })
 
+function uploadName(file: Express.Multer.File): string {
+  return decodeUploadFilename(file.originalname || 'document.pdf')
+}
+
 function isPdf(file: Express.Multer.File): boolean {
-  const name = (file.originalname || '').toLowerCase()
+  const name = uploadName(file).toLowerCase()
   if (name.endsWith('.pdf')) return true
   return file.mimetype === 'application/pdf'
 }
 
+function collectUploadFiles(req: Express.Request): Express.Multer.File[] {
+  if (Array.isArray(req.files)) return req.files
+  if (req.files && typeof req.files === 'object') {
+    const bag = req.files as Record<string, Express.Multer.File[]>
+    return [...(bag.files || []), ...(bag.file || [])]
+  }
+  if (req.file) return [req.file]
+  return []
+}
+
 export const filesRouter = Router()
 
-filesRouter.get('/', (_req, res) => {
-  res.json({ files: listStoredFiles() })
+filesRouter.get('/', (req, res) => {
+  const includeHidden =
+    req.query.includeHidden === '1' ||
+    req.query.includeHidden === 'true' ||
+    req.query.scope === 'admin'
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined
+  res.json({ files: listStoredFiles({ includeHidden, q }) })
 })
 
 filesRouter.get('/:id', (req, res) => {
@@ -58,26 +81,95 @@ filesRouter.get('/:id/content', (req, res) => {
   }
 })
 
-filesRouter.post('/', upload.single('file'), (req, res) => {
-  const file = req.file
-  if (!file) {
-    res.status(400).json({ error: 'file_required' })
-    return
-  }
-  if (!isPdf(file)) {
-    res.status(400).json({ error: 'pdf_only' })
-    return
-  }
-  try {
-    const record = storePdf({
-      id: nanoid(16),
-      originalName: file.originalname || 'document.pdf',
-      plaintext: file.buffer,
+filesRouter.post(
+  '/',
+  upload.fields([
+    { name: 'files', maxCount: MAX_FILES_PER_UPLOAD },
+    { name: 'file', maxCount: MAX_FILES_PER_UPLOAD },
+  ]),
+  (req, res) => {
+    const incoming = collectUploadFiles(req)
+    if (incoming.length === 0) {
+      res.status(400).json({ error: 'file_required' })
+      return
+    }
+
+    const saved = []
+    const errors: { name: string; error: string }[] = []
+
+    for (const file of incoming) {
+      const name = uploadName(file)
+      if (!isPdf(file)) {
+        errors.push({ name, error: 'pdf_only' })
+        continue
+      }
+      try {
+        saved.push(
+          storePdf({
+            id: nanoid(16),
+            originalName: name,
+            plaintext: file.buffer,
+          }),
+        )
+      } catch (err) {
+        console.error('[files/upload]', err)
+        errors.push({ name, error: 'store_failed' })
+      }
+    }
+
+    if (saved.length === 0) {
+      res.status(400).json({ error: errors[0]?.error || 'upload_failed', errors })
+      return
+    }
+
+    res.status(201).json({
+      files: saved,
+      // Keep single-file shape for older clients.
+      file: saved[0],
+      errors: errors.length ? errors : undefined,
     })
-    res.status(201).json({ file: record })
+  },
+)
+
+filesRouter.patch('/:id', (req, res) => {
+  const body = (req.body || {}) as { originalName?: unknown; visible?: unknown }
+  const patch: { originalName?: string; visible?: boolean } = {}
+
+  if (body.originalName !== undefined) {
+    if (typeof body.originalName !== 'string') {
+      res.status(400).json({ error: 'invalid_name' })
+      return
+    }
+    patch.originalName = body.originalName
+  }
+  if (body.visible !== undefined) {
+    if (typeof body.visible !== 'boolean') {
+      res.status(400).json({ error: 'invalid_visible' })
+      return
+    }
+    patch.visible = body.visible
+  }
+
+  if (patch.originalName === undefined && patch.visible === undefined) {
+    res.status(400).json({ error: 'empty_patch' })
+    return
+  }
+
+  try {
+    const updated = patchStoredFile(req.params.id, patch)
+    if (!updated) {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    res.json({ file: updated })
   } catch (err) {
-    console.error('[files/upload]', err)
-    res.status(500).json({ error: 'store_failed' })
+    const code = (err as { code?: string }).code
+    if (code === 'INVALID_NAME') {
+      res.status(400).json({ error: 'invalid_name' })
+      return
+    }
+    console.error('[files/patch]', err)
+    res.status(500).json({ error: 'patch_failed' })
   }
 })
 
