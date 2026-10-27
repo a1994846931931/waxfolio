@@ -5,10 +5,13 @@ import multer from 'multer'
 import { config } from './config.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
+import { settingsRouter } from './http/settingsRouter.js'
+import { getSettingsResponse } from './storage/settingsStore.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const publicDir = path.resolve(__dirname, '../public')
 const pdfjsDir = path.resolve(__dirname, '../node_modules/pdfjs-dist/build')
+const cropperDir = path.resolve(__dirname, '../node_modules/cropperjs/dist')
 
 export function createApp() {
   const app = express()
@@ -19,21 +22,28 @@ export function createApp() {
 
   const base = express.Router()
 
-  base.use(express.json({ limit: '64kb' }))
+  base.use(express.json({ limit: '400kb' }))
 
   base.get('/health', (_req, res) => {
     res.json({ ok: true })
   })
 
   base.get('/api/config', (_req, res) => {
+    const { settings, effective } = getSettingsResponse()
     res.json({
-      watermarkLabel: config.watermarkLabel,
+      watermarkLabel: effective.watermarkLabel,
+      title: settings.brand.title,
+      logoDataUrl: settings.brand.logoDataUrl,
+      settings,
+      effective,
     })
   })
 
+  base.use('/api/settings', settingsRouter)
   base.use('/api/folders', foldersRouter)
   base.use('/api/files', filesRouter)
   base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
+  base.use('/vendor/cropperjs', express.static(cropperDir, { maxAge: '7d', fallthrough: false }))
   base.use(express.static(publicDir))
 
   base.get('/', (_req, res) => {
@@ -42,6 +52,10 @@ export function createApp() {
 
   base.get(['/admin', '/admin.html'], (_req, res) => {
     res.sendFile(path.join(publicDir, 'admin.html'))
+  })
+
+  base.get(['/settings', '/settings.html'], (_req, res) => {
+    res.sendFile(path.join(publicDir, 'settings.html'))
   })
 
   if (prefix) {

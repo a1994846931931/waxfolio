@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>设置 · secret-file-browser</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-text">secret-file-browser</span></div>
+        <nav class="nav" aria-label="主导航">
+          <a href="./">阅读</a>
+          <a href="./admin">管理</a>
+        </nav>
+        <div class="topbar-spacer"></div>
+        <div class="topbar-note">登录与权限稍后接入</div>
+      </header>
+
+      <div class="body">
+        <aside class="sidebar" aria-label="设置分组">
+          <div class="sidebar-head">
+            <h2>设置</h2>
+          </div>
+          <div class="sidebar-scroll">
+            <nav class="settings-nav" aria-label="设置分组">
+              <button type="button" class="settings-nav-item is-active" data-section="brand">
+                品牌
+              </button>
+              <button type="button" class="settings-nav-item" data-section="reader">阅读</button>
+              <button
+                type="button"
+                class="settings-nav-item is-soon"
+                data-section="users"
+                disabled
+                title="即将推出"
+              >
+                用户<span class="settings-nav-soon">即将</span>
+              </button>
+            </nav>
+          </div>
+        </aside>
+
+        <section class="main">
+          <div class="main-toolbar">
+            <h1 id="panelTitle">品牌</h1>
+            <div class="topbar-spacer"></div>
+            <button type="button" class="btn btn-primary" id="saveSettingsBtn">保存</button>
+          </div>
+          <div class="main-stage">
+            <div class="admin-panel settings-panel">
+              <div class="settings-section" data-section="brand">
+                <div class="admin-card">
+                  <h3>品牌</h3>
+                  <div class="settings-form">
+                    <label class="settings-field">
+                      <span>应用标题</span>
+                      <input type="text" id="settingTitle" maxlength="80" autocomplete="off" />
+                    </label>
+                    <div class="settings-field">
+                      <span>Logo</span>
+                      <div class="logo-row">
+                        <img class="logo-preview is-empty" id="logoPreview" alt="" />
+                        <input
+                          id="logoFile"
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        />
+                        <button type="button" class="btn btn-ghost" id="logoClearBtn">清除</button>
+                      </div>
+                      <p class="hint">选图后裁成正方形并缩小保存。支持 PNG / JPEG / WebP / GIF / SVG。</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-section" data-section="reader" hidden>
+                <div class="admin-card">
+                  <h3>阅读</h3>
+                  <div class="settings-form">
+                    <label class="settings-field">
+                      <span>水印文字</span>
+                      <input
+                        type="text"
+                        id="settingWatermark"
+                        maxlength="80"
+                        autocomplete="off"
+                        placeholder="内部预览"
+                      />
+                    </label>
+                    <p class="hint">留空则使用环境变量 WATERMARK_LABEL。</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="status" id="settingsStatus"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <dialog class="sheet sheet-logo" id="logoCropSheet">
+      <div class="sheet-inner">
+        <header class="sheet-head">
+          <h2>裁剪 Logo</h2>
+          <button type="button" class="btn btn-ghost" id="logoCropCancelBtn">取消</button>
+        </header>
+        <div class="logo-crop-body">
+          <div class="logo-crop-stage" id="logoCropStage"></div>
+        </div>
+        <div class="logo-crop-actions">
+          <button type="button" class="btn btn-ghost" id="logoZoomOutBtn" title="缩小">－</button>
+          <button type="button" class="btn btn-ghost" id="logoZoomInBtn" title="放大">＋</button>
+          <button type="button" class="btn btn-ghost" id="logoResetBtn">重置</button>
+          <p class="hint">拖动调整，滚轮缩放</p>
+          <button type="button" class="btn btn-primary" id="logoCropApplyBtn">应用</button>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module">
+      import {
+        LOGO_EXPORT_SIZE,
+        LOGO_SOURCE_MAX_BYTES,
+        applyBrand,
+        exportLogoDataUrl,
+        fetchSettings,
+        href,
+        loadCropper,
+        loadImageFromFile,
+        mountSystemMenu,
+        patchSettings,
+      } from './assets/app.js'
+
+      const SECTION_TITLES = {
+        brand: '品牌',
+        reader: '阅读',
+      }
+
+      const els = {
+        panelTitle: document.getElementById('panelTitle'),
+        settingTitle: document.getElementById('settingTitle'),
+        settingWatermark: document.getElementById('settingWatermark'),
+        logoFile: document.getElementById('logoFile'),
+        logoPreview: document.getElementById('logoPreview'),
+        logoClearBtn: document.getElementById('logoClearBtn'),
+        saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+        settingsStatus: document.getElementById('settingsStatus'),
+        logoCropSheet: document.getElementById('logoCropSheet'),
+        logoCropStage: document.getElementById('logoCropStage'),
+        logoCropCancelBtn: document.getElementById('logoCropCancelBtn'),
+        logoCropApplyBtn: document.getElementById('logoCropApplyBtn'),
+        logoZoomInBtn: document.getElementById('logoZoomInBtn'),
+        logoZoomOutBtn: document.getElementById('logoZoomOutBtn'),
+        logoResetBtn: document.getElementById('logoResetBtn'),
+        navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
+        sections: [...document.querySelectorAll('.settings-section[data-section]')],
+      }
+
+      document.querySelector('a[href="./"]').href = href('/')
+      document.querySelector('a[href="./admin"]').href = href('/admin')
+      mountSystemMenu({ pageLabel: '设置' })
+
+      let activeSection = 'brand'
+      let pendingLogo = null
+      let logoCleared = false
+      /** @type {import('cropperjs').default | null} */
+      let logoCropper = null
+      let logoObjectUrl = null
+
+      function setSettingsStatus(text, isError) {
+        els.settingsStatus.textContent = text || ''
+        els.settingsStatus.classList.toggle('is-error', !!isError)
+      }
+
+      function showSection(section, { syncHash = true } = {}) {
+        if (!SECTION_TITLES[section]) return
+        activeSection = section
+        els.panelTitle.textContent = SECTION_TITLES[section]
+        for (const item of els.navItems) {
+          item.classList.toggle('is-active', item.dataset.section === section)
+        }
+        for (const panel of els.sections) {
+          panel.hidden = panel.dataset.section !== section
+        }
+        if (syncHash) {
+          const next = `#${section}`
+          if (location.hash !== next) history.replaceState(null, '', next)
+        }
+        setSettingsStatus('')
+      }
+
+      function showLogoPreview(dataUrl) {
+        if (dataUrl) {
+          els.logoPreview.src = dataUrl
+          els.logoPreview.classList.remove('is-empty')
+          els.logoPreview.alt = 'Logo'
+        } else {
+          els.logoPreview.removeAttribute('src')
+          els.logoPreview.classList.add('is-empty')
+          els.logoPreview.alt = ''
+        }
+      }
+
+      async function loadSettingsForm() {
+        const { settings, effective } = await fetchSettings()
+        els.settingTitle.value = settings.brand?.title || ''
+        els.settingWatermark.value = settings.reader?.watermarkLabel || ''
+        els.settingWatermark.placeholder = effective?.watermarkLabel || '内部预览'
+        pendingLogo = null
+        logoCleared = false
+        els.logoFile.value = ''
+        showLogoPreview(settings.brand?.logoDataUrl || '')
+        applyBrand(settings, '设置')
+        setSettingsStatus('')
+      }
+
+      function destroyLogoCropper() {
+        if (logoCropper) {
+          logoCropper.destroy()
+          logoCropper = null
+        }
+        els.logoCropStage.replaceChildren()
+        if (logoObjectUrl) {
+          URL.revokeObjectURL(logoObjectUrl)
+          logoObjectUrl = null
+        }
+      }
+
+      function closeLogoCrop() {
+        destroyLogoCropper()
+        if (els.logoCropSheet.open) els.logoCropSheet.close()
+        els.logoFile.value = ''
+      }
+
+      async function openLogoCrop(file) {
+        setSettingsStatus('打开裁剪…')
+        const Cropper = await loadCropper()
+        const { img, objectUrl } = await loadImageFromFile(file)
+        destroyLogoCropper()
+        logoObjectUrl = objectUrl
+        img.alt = '待裁剪'
+        els.logoCropStage.appendChild(img)
+        logoCropper = new Cropper(img, {
+          aspectRatio: 1,
+          viewMode: 1,
+          dragMode: 'move',
+          autoCropArea: 0.85,
+          responsive: true,
+          background: false,
+          guides: true,
+          center: false,
+          highlight: false,
+          cropBoxMovable: true,
+          cropBoxResizable: true,
+          toggleDragModeOnDblclick: false,
+        })
+        els.logoCropSheet.showModal()
+        setSettingsStatus('')
+      }
+
+      function buildPatchForSection(section) {
+        if (section === 'brand') {
+          const brand = { title: els.settingTitle.value }
+          if (pendingLogo !== null || logoCleared) {
+            brand.logoDataUrl = logoCleared ? '' : pendingLogo || ''
+          }
+          return { brand }
+        }
+        if (section === 'reader') {
+          return { reader: { watermarkLabel: els.settingWatermark.value } }
+        }
+        return null
+      }
+
+      for (const item of els.navItems) {
+        item.addEventListener('click', () => {
+          if (item.disabled) return
+          showSection(item.dataset.section)
+        })
+      }
+
+      els.logoFile.addEventListener('change', () => {
+        const file = els.logoFile.files?.[0]
+        if (!file) return
+        if (file.size > LOGO_SOURCE_MAX_BYTES) {
+          setSettingsStatus('原图过大（请小于约 8MB）', true)
+          els.logoFile.value = ''
+          return
+        }
+        openLogoCrop(file).catch((e) => {
+          els.logoFile.value = ''
+          setSettingsStatus(
+            e.message === 'invalid_image' ? '无法读取该图片' : String(e.message || e),
+            true,
+          )
+        })
+      })
+
+      els.logoCropCancelBtn.addEventListener('click', () => closeLogoCrop())
+      els.logoCropSheet.addEventListener('cancel', (e) => {
+        e.preventDefault()
+        closeLogoCrop()
+      })
+      els.logoZoomInBtn.addEventListener('click', () => logoCropper?.zoom(0.1))
+      els.logoZoomOutBtn.addEventListener('click', () => logoCropper?.zoom(-0.1))
+      els.logoResetBtn.addEventListener('click', () => logoCropper?.reset())
+      els.logoCropApplyBtn.addEventListener('click', () => {
+        if (!logoCropper) return
+        try {
+          const dataUrl = exportLogoDataUrl(logoCropper, LOGO_EXPORT_SIZE)
+          pendingLogo = dataUrl
+          logoCleared = false
+          showLogoPreview(dataUrl)
+          closeLogoCrop()
+          setSettingsStatus(`已裁剪为 ${LOGO_EXPORT_SIZE}×${LOGO_EXPORT_SIZE}，点击「保存」生效`)
+        } catch (e) {
+          setSettingsStatus(String(e.message || e), true)
+        }
+      })
+
+      els.logoClearBtn.addEventListener('click', () => {
+        pendingLogo = ''
+        logoCleared = true
+        els.logoFile.value = ''
+        showLogoPreview('')
+        setSettingsStatus('已标记清除 Logo，点击「保存」生效')
+      })
+
+      els.saveSettingsBtn.addEventListener('click', async () => {
+        const patch = buildPatchForSection(activeSection)
+        if (!patch) return
+        els.saveSettingsBtn.disabled = true
+        setSettingsStatus('保存中…')
+        try {
+          const { settings, effective } = await patchSettings(patch)
+          if (activeSection === 'brand') {
+            pendingLogo = null
+            logoCleared = false
+            els.logoFile.value = ''
+            showLogoPreview(settings.brand?.logoDataUrl || '')
+            els.settingTitle.value = settings.brand?.title || ''
+            applyBrand(settings, '设置')
+          } else if (activeSection === 'reader') {
+            els.settingWatermark.value = settings.reader?.watermarkLabel || ''
+            els.settingWatermark.placeholder = effective?.watermarkLabel || '内部预览'
+          }
+          setSettingsStatus('已保存')
+        } catch (e) {
+          setSettingsStatus(String(e.message || e), true)
+        } finally {
+          els.saveSettingsBtn.disabled = false
+        }
+      })
+
+      const hash = (location.hash || '').replace(/^#/, '')
+      if (SECTION_TITLES[hash]) showSection(hash)
+      else showSection('brand')
+
+      loadSettingsForm().catch((e) => setSettingsStatus(String(e.message || e), true))
+    </script>
+  </body>
+</html>

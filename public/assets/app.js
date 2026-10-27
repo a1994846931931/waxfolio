@@ -1,11 +1,21 @@
 /** Shared helpers for reader + admin pages. */
 
+/** Shown in About; keep in sync with package.json when bumping. */
+export const APP_VERSION = '0.1.0'
+
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
   if (!path || path === '/') return ''
-  if (path.endsWith('/index.html')) return path.slice(0, -'/index.html'.length)
-  if (path.endsWith('/admin.html')) return path.slice(0, -'/admin.html'.length)
-  if (path.endsWith('/admin')) return path.slice(0, -'/admin'.length)
+  const tails = [
+    '/index.html',
+    '/admin.html',
+    '/admin',
+    '/settings.html',
+    '/settings',
+  ]
+  for (const tail of tails) {
+    if (path.endsWith(tail)) return path.slice(0, -tail.length)
+  }
   return path
 }
 
@@ -17,6 +27,11 @@ export function apiUrl(suffix = '') {
 export function foldersApiUrl(suffix = '') {
   const p = publicPrefix()
   return `${p}/api/folders${suffix}`
+}
+
+export function settingsApiUrl(suffix = '') {
+  const p = publicPrefix()
+  return `${p}/api/settings${suffix}`
 }
 
 export function href(path) {
@@ -259,8 +274,214 @@ export function contentUrl(id) {
 export async function fetchPublicConfig() {
   const p = publicPrefix()
   const res = await fetch(`${p}/api/config`)
-  if (!res.ok) return { watermarkLabel: '内部预览' }
+  if (!res.ok) return { watermarkLabel: '内部预览', title: 'secret-file-browser', logoDataUrl: '' }
   return res.json()
+}
+
+export async function fetchSettings() {
+  const res = await fetch(settingsApiUrl(''))
+  if (!res.ok) throw new Error('settings_fetch_failed')
+  return res.json()
+}
+
+/** @param {{ brand?: object, reader?: object }} patch */
+export async function patchSettings(patch) {
+  const res = await fetch(settingsApiUrl(''), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'settings_patch_failed')
+  return data
+}
+
+/** Final square logo edge length (px) after crop. */
+export const LOGO_EXPORT_SIZE = 128
+
+/** Max source image bytes before crop (original can be large; output is tiny). */
+export const LOGO_SOURCE_MAX_BYTES = 8 * 1024 * 1024
+
+let cropperLibPromise = null
+
+function ensureCropperStyles() {
+  if (document.getElementById('cropperjs-css')) return
+  const link = document.createElement('link')
+  link.id = 'cropperjs-css'
+  link.rel = 'stylesheet'
+  link.href = `${publicPrefix()}/vendor/cropperjs/cropper.min.css`
+  document.head.appendChild(link)
+}
+
+/** Lazy-load Cropper.js (MIT). UI chrome stays in our dialog; we only use crop math/canvas. */
+export async function loadCropper() {
+  if (!cropperLibPromise) {
+    ensureCropperStyles()
+    cropperLibPromise = import(`${publicPrefix()}/vendor/cropperjs/cropper.esm.js`).then(
+      (mod) => mod.default,
+    )
+  }
+  return cropperLibPromise
+}
+
+/**
+ * Read a File into an image for Cropper. Caller must revoke `objectUrl` when done.
+ * @param {File} file
+ * @returns {Promise<{ img: HTMLImageElement, objectUrl: string }>}
+ */
+export function loadImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => resolve({ img, objectUrl })
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error('invalid_image'))
+    }
+    img.src = objectUrl
+  })
+}
+
+/**
+ * Export cropped square PNG data URL from a Cropper instance.
+ * @param {import('cropperjs').default} cropper
+ * @param {number} [size]
+ */
+export function exportLogoDataUrl(cropper, size = LOGO_EXPORT_SIZE) {
+  const canvas = cropper.getCroppedCanvas({
+    width: size,
+    height: size,
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    fillColor: '#ffffff',
+  })
+  if (!canvas) throw new Error('crop_failed')
+  return canvas.toDataURL('image/png')
+}
+
+/**
+ * Apply brand title / logo to the topbar and document title.
+ * @param {{ brand?: { title?: string, logoDataUrl?: string } } | { title?: string, logoDataUrl?: string }} settingsOrCfg
+ * @param {'阅读'|'管理'|string} [pageLabel]
+ */
+export function applyBrand(settingsOrCfg, pageLabel) {
+  const brand = settingsOrCfg?.brand || settingsOrCfg || {}
+  const title = (brand.title || settingsOrCfg?.title || 'secret-file-browser').trim() || 'secret-file-browser'
+  const logo = brand.logoDataUrl || settingsOrCfg?.logoDataUrl || ''
+
+  const brandEl = document.querySelector('.brand')
+  if (brandEl) {
+    let img = brandEl.querySelector('.brand-logo')
+    let text = brandEl.querySelector('.brand-text')
+    if (!text) {
+      text = document.createElement('span')
+      text.className = 'brand-text'
+      text.textContent = brandEl.textContent.trim() || title
+      brandEl.textContent = ''
+      brandEl.appendChild(text)
+    }
+    if (!img) {
+      img = document.createElement('img')
+      img.className = 'brand-logo'
+      img.alt = ''
+      brandEl.prepend(img)
+    }
+    text.textContent = title
+    if (logo) {
+      img.src = logo
+      img.hidden = false
+    } else {
+      img.removeAttribute('src')
+      img.hidden = true
+    }
+  }
+
+  document.title = pageLabel ? `${pageLabel} · ${title}` : title
+}
+
+/**
+ * Top-right system menu: settings, about, future items.
+ * Replaces `.topbar-note` when present. Not primary nav — keep it quiet.
+ * @param {{ pageLabel?: string }} [opts]
+ */
+export function mountSystemMenu(opts = {}) {
+  const topbar = document.querySelector('.topbar')
+  if (!topbar || topbar.querySelector('[data-system-menu]')) return
+
+  const host = document.createElement('div')
+  host.className = 'system-menu'
+  host.dataset.systemMenu = '1'
+  host.innerHTML = `
+    <button type="button" class="system-menu-btn" aria-haspopup="menu" aria-expanded="false" title="系统" aria-label="系统">⋯</button>
+    <div class="system-menu-panel" role="menu" hidden>
+      <a class="system-menu-item" role="menuitem" data-nav="settings" href="#">设置</a>
+      <button type="button" class="system-menu-item" role="menuitem" data-action="about">关于</button>
+    </div>`
+
+  const note = topbar.querySelector('.topbar-note')
+  if (note) note.replaceWith(host)
+  else topbar.appendChild(host)
+
+  const btn = host.querySelector('.system-menu-btn')
+  const panel = host.querySelector('.system-menu-panel')
+  const settingsLink = host.querySelector('[data-nav="settings"]')
+  settingsLink.href = href('/settings')
+
+  function closeMenu() {
+    panel.hidden = true
+    btn.setAttribute('aria-expanded', 'false')
+  }
+
+  function toggleMenu() {
+    const open = panel.hidden
+    panel.hidden = !open
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false')
+  }
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleMenu()
+  })
+  document.addEventListener('click', (e) => {
+    if (!host.contains(e.target)) closeMenu()
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu()
+  })
+
+  let aboutSheet = document.getElementById('aboutSheet')
+  if (!aboutSheet) {
+    aboutSheet = document.createElement('dialog')
+    aboutSheet.id = 'aboutSheet'
+    aboutSheet.className = 'sheet'
+    aboutSheet.innerHTML = `
+      <form method="dialog" class="sheet-inner">
+        <header class="sheet-head">
+          <h2>关于</h2>
+          <button type="submit" class="btn btn-ghost" value="close">关闭</button>
+        </header>
+        <div class="about-body">
+          <p class="about-title" id="aboutTitle">secret-file-browser</p>
+          <p class="about-meta">版本 ${APP_VERSION}</p>
+          <p class="about-desc">小型私有化受控 PDF 浏览。登录与权限稍后接入。</p>
+        </div>
+      </form>`
+    document.body.appendChild(aboutSheet)
+  }
+
+  host.querySelector('[data-action="about"]').addEventListener('click', () => {
+    closeMenu()
+    const brandText =
+      document.querySelector('.brand-text')?.textContent?.trim() || 'secret-file-browser'
+    const titleEl = aboutSheet.querySelector('#aboutTitle')
+    if (titleEl) titleEl.textContent = brandText
+    aboutSheet.showModal()
+  })
+
+  // Soft brand refresh for any page that mounts the menu.
+  fetchSettings()
+    .then(({ settings }) => applyBrand(settings, opts.pageLabel || ''))
+    .catch(() => {})
 }
 
 /**

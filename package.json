@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "cropperjs": "^1.6.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "multer": "^2.5.0",

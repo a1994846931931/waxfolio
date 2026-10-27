@@ -9,7 +9,7 @@
   <body>
     <div class="shell">
       <header class="topbar">
-        <div class="brand">secret-file-browser</div>
+        <div class="brand"><span class="brand-text">secret-file-browser</span></div>
         <nav class="nav" aria-label="主导航">
           <a class="active" href="./">阅读</a>
           <a href="./admin">管理</a>
@@ -62,6 +62,7 @@
         DESERT_SVG,
         FILE_ICO,
         FOLDER_ICO,
+        applyBrand,
         buildFolderTree,
         clearPdfPages,
         contentUrl,
@@ -71,6 +72,7 @@
         href,
         listFiles,
         listFolders,
+        mountSystemMenu,
         renderPdfPages,
       } from './assets/app.js'
 
@@ -279,9 +281,11 @@
       })
 
       showDesert(true)
+      mountSystemMenu({ pageLabel: '阅读' })
       fetchPublicConfig()
         .then((cfg) => {
           if (cfg.watermarkLabel) watermarkLabel = String(cfg.watermarkLabel)
+          applyBrand(cfg.settings || cfg, '阅读')
         })
         .catch(() => {})
         .finally(() => {

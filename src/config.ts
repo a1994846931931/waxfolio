@@ -31,9 +31,10 @@ export const config = {
   dataDir,
   blobsDir: path.join(dataDir, 'blobs'),
   catalogPath: path.join(dataDir, 'catalog.json'),
+  settingsPath: path.join(dataDir, 'settings.json'),
   fileEncryptionKey: requireHexKey(process.env.FILE_ENCRYPTION_KEY),
   maxUploadBytes: Math.max(1, maxUploadMb) * 1024 * 1024,
-  /** Preview overlay label; identity comes later with login. */
+  /** Default preview watermark; overridden by settings.reader.watermarkLabel when set. */
   watermarkLabel: (process.env.WATERMARK_LABEL || '内部预览').trim() || '内部预览',
 }
 
@@ -43,6 +44,21 @@ export function ensureDataDirs(): void {
     fs.writeFileSync(
       config.catalogPath,
       `${JSON.stringify({ version: 1, folders: [], files: [] }, null, 2)}\n`,
+      'utf8',
+    )
+  }
+  if (!fs.existsSync(config.settingsPath)) {
+    fs.writeFileSync(
+      config.settingsPath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          brand: { title: 'secret-file-browser', logoDataUrl: '' },
+          reader: { watermarkLabel: '' },
+        },
+        null,
+        2,
+      )}\n`,
       'utf8',
     )
   }
