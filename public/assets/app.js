@@ -51,6 +51,100 @@ export function contentUrl(id) {
   return apiUrl(`/${id}/content`)
 }
 
+export async function fetchPublicConfig() {
+  const p = publicPrefix()
+  const res = await fetch(`${p}/api/config`)
+  if (!res.ok) return { watermarkLabel: '内部预览' }
+  return res.json()
+}
+
+/**
+ * Paint tiled watermark into the page bitmap (so “Save image” keeps the mark).
+ * Spacing is derived from measured text size so long labels don’t overlap,
+ * and alternate rows are offset (brick layout) for even coverage.
+ */
+export function stampWatermark(canvas, label) {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  const text = `${label} · ${new Date().toLocaleString()}`
+  // ~2.2% of page width, clamped — readable, not shouting over the page.
+  const fontSize = Math.min(18, Math.max(15, Math.round(canvas.width * 0.022)))
+  const angle = (-24 * Math.PI) / 180
+
+  ctx.save()
+  ctx.font = `500 ${fontSize}px "DM Sans", "Noto Sans SC", sans-serif`
+  const textW = ctx.measureText(text).width
+  // Gap ≈ half a label horizontally; vertically ≈ 3.2× font after tilt.
+  const stepX = textW + fontSize * 6
+  const stepY = fontSize * 5.5
+
+  ctx.globalAlpha = 0.14
+  ctx.fillStyle = '#37352f'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.translate(canvas.width / 2, canvas.height / 2)
+  ctx.rotate(angle)
+
+  const pad = Math.hypot(canvas.width, canvas.height)
+  let row = 0
+  for (let y = -pad; y <= pad; y += stepY) {
+    const xShift = row % 2 === 0 ? 0 : stepX / 2
+    for (let x = -pad + xShift; x <= pad; x += stepX) {
+      ctx.fillText(text, x, y)
+    }
+    row += 1
+  }
+  ctx.restore()
+}
+
+let pdfjsLibPromise = null
+
+async function loadPdfjs() {
+  if (!pdfjsLibPromise) {
+    const base = `${publicPrefix()}/vendor/pdfjs`
+    pdfjsLibPromise = import(`${base}/pdf.min.mjs`).then((mod) => {
+      mod.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.min.mjs`
+      return mod
+    })
+  }
+  return pdfjsLibPromise
+}
+
+/** Render PDF pages to canvas, then stamp watermark into each bitmap. */
+export async function renderPdfPages(host, url, watermarkLabel = '内部预览') {
+  host.replaceChildren()
+  const status = document.createElement('div')
+  status.className = 'pdf-status'
+  status.textContent = '加载中…'
+  host.appendChild(status)
+
+  const pdfjs = await loadPdfjs()
+  const task = pdfjs.getDocument({ url, withCredentials: false })
+  const pdf = await task.promise
+  host.replaceChildren()
+
+  const maxWidth = Math.max(320, host.clientWidth - 24)
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n)
+    const unscaled = page.getViewport({ scale: 1 })
+    const scale = maxWidth / unscaled.width
+    const viewport = page.getViewport({ scale })
+    const canvas = document.createElement('canvas')
+    canvas.className = 'pdf-page'
+    canvas.width = viewport.width
+    canvas.height = viewport.height
+    host.appendChild(canvas)
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
+    stampWatermark(canvas, watermarkLabel)
+  }
+  return pdf.numPages
+}
+
+export function clearPdfPages(host) {
+  host.replaceChildren()
+}
+
 /** Inline SVG: simple desert dunes */
 export const DESERT_SVG = `
 <svg viewBox="0 0 160 110" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">

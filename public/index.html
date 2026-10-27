@@ -46,7 +46,9 @@
               <p>这里还没有打开任何现行文件。从左侧选一份，或先去管理页种下一棵文档树。</p>
               <button type="button" class="btn btn-accent" id="desertCta">回到目录</button>
             </div>
-            <iframe class="viewer" id="viewer" title="PDF 预览"></iframe>
+            <div class="viewer-wrap" id="viewerWrap">
+              <div class="pdf-host" id="pdfHost"></div>
+            </div>
           </div>
         </section>
       </div>
@@ -55,10 +57,13 @@
     <script type="module">
       import {
         DESERT_SVG,
+        clearPdfPages,
         contentUrl,
+        fetchPublicConfig,
         formatSize,
         href,
         listFiles,
+        renderPdfPages,
       } from './assets/app.js'
 
       const els = {
@@ -67,7 +72,8 @@
         desert: document.getElementById('desert'),
         desertArt: document.getElementById('desertArt'),
         desertCta: document.getElementById('desertCta'),
-        viewer: document.getElementById('viewer'),
+        viewerWrap: document.getElementById('viewerWrap'),
+        pdfHost: document.getElementById('pdfHost'),
         docTitle: document.getElementById('docTitle'),
         docMeta: document.getElementById('docMeta'),
         refreshBtn: document.getElementById('refreshBtn'),
@@ -81,14 +87,17 @@
 
       let selectedId = null
       let files = []
+      let watermarkLabel = '内部预览'
+      let renderSeq = 0
 
       function showDesert(show) {
         els.desert.hidden = !show
-        els.viewer.classList.toggle('is-on', !show)
+        els.viewerWrap.classList.toggle('is-on', !show)
         els.closeBtn.hidden = show
         if (show) {
           selectedId = null
-          els.viewer.removeAttribute('src')
+          renderSeq += 1
+          clearPdfPages(els.pdfHost)
           els.docTitle.textContent = '未选择文件'
           els.docMeta.textContent = ''
           for (const btn of els.fileList.querySelectorAll('button')) {
@@ -116,7 +125,7 @@
         }
       }
 
-      function openFile(f) {
+      async function openFile(f) {
         selectedId = f.id
         for (const btn of els.fileList.querySelectorAll('button')) {
           btn.classList.toggle('active', btn.dataset.id === f.id)
@@ -124,10 +133,20 @@
         els.docTitle.textContent = f.originalName
         els.docMeta.textContent = `${formatSize(f.size)} · ${new Date(f.createdAt).toLocaleString()}`
         showDesert(false)
-        // restart fade
-        els.viewer.classList.remove('is-on')
-        els.viewer.src = contentUrl(f.id)
-        requestAnimationFrame(() => els.viewer.classList.add('is-on'))
+        const seq = ++renderSeq
+        els.viewerWrap.classList.remove('is-on')
+        requestAnimationFrame(() => els.viewerWrap.classList.add('is-on'))
+        try {
+          await renderPdfPages(els.pdfHost, contentUrl(f.id), watermarkLabel)
+          if (seq !== renderSeq) return
+        } catch (e) {
+          if (seq !== renderSeq) return
+          clearPdfPages(els.pdfHost)
+          const err = document.createElement('div')
+          err.className = 'pdf-status'
+          err.textContent = `预览失败：${e.message || e}`
+          els.pdfHost.appendChild(err)
+        }
       }
 
       async function refresh() {
@@ -163,16 +182,23 @@
       })
 
       showDesert(true)
-      refresh()
-        .then(() => {
-          const want = new URLSearchParams(location.search).get('id')
-          if (!want) return
-          const f = files.find((x) => x.id === want)
-          if (f) openFile(f)
+      fetchPublicConfig()
+        .then((cfg) => {
+          if (cfg.watermarkLabel) watermarkLabel = String(cfg.watermarkLabel)
         })
-        .catch((e) => {
-          els.treeEmpty.hidden = false
-          els.treeEmpty.textContent = `加载失败：${e.message || e}`
+        .catch(() => {})
+        .finally(() => {
+          refresh()
+            .then(() => {
+              const want = new URLSearchParams(location.search).get('id')
+              if (!want) return
+              const f = files.find((x) => x.id === want)
+              if (f) openFile(f)
+            })
+            .catch((e) => {
+              els.treeEmpty.hidden = false
+              els.treeEmpty.textContent = `加载失败：${e.message || e}`
+            })
         })
     </script>
   </body>

@@ -264,17 +264,43 @@ a {
   position: relative;
 }
 
-.viewer {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #fafafa;
+.viewer-wrap {
+  position: absolute;
+  inset: 0;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 220ms var(--ease);
+  background: #f3f3f1;
 }
 
-.viewer.is-on {
+.viewer-wrap.is-on {
   opacity: 1;
+  pointer-events: auto;
+}
+
+.pdf-host {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.pdf-page {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  box-shadow: 0 1px 3px rgba(55, 53, 47, 0.12);
+  background: #fff;
+}
+
+.pdf-status {
+  margin: 40px auto;
+  font-size: 13px;
+  color: var(--ink-soft);
 }
 
 /* —— empty / desert —— */

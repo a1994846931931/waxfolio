@@ -7,6 +7,7 @@ import { filesRouter } from './http/filesRouter.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const publicDir = path.resolve(__dirname, '../public')
+const pdfjsDir = path.resolve(__dirname, '../node_modules/pdfjs-dist/build')
 
 export function createApp() {
   const app = express()
@@ -21,7 +22,14 @@ export function createApp() {
     res.json({ ok: true })
   })
 
+  base.get('/api/config', (_req, res) => {
+    res.json({
+      watermarkLabel: config.watermarkLabel,
+    })
+  })
+
   base.use('/api/files', filesRouter)
+  base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
   base.use(express.static(publicDir))
 
   base.get('/', (_req, res) => {

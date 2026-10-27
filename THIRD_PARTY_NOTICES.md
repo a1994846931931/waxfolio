@@ -16,6 +16,7 @@
 | express | HTTP 服务 | MIT | https://github.com/expressjs/express |
 | multer | multipart 上传 | MIT | https://github.com/expressjs/multer |
 | nanoid | 文件 ID | MIT | https://github.com/ai/nanoid |
+| pdfjs-dist | 浏览器端 PDF 渲染（预览水印叠层） | Apache-2.0 | https://github.com/mozilla/pdf.js |
 
 ## Dev / build dependencies
 

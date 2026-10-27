@@ -33,6 +33,8 @@ export const config = {
   catalogPath: path.join(dataDir, 'catalog.json'),
   fileEncryptionKey: requireHexKey(process.env.FILE_ENCRYPTION_KEY),
   maxUploadBytes: Math.max(1, maxUploadMb) * 1024 * 1024,
+  /** Preview overlay label; identity comes later with login. */
+  watermarkLabel: (process.env.WATERMARK_LABEL || '内部预览').trim() || '内部预览',
 }
 
 export function ensureDataDirs(): void {
