@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>管理 · secret-file-browser</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">secret-file-browser</div>
+        <nav class="nav" aria-label="主导航">
+          <a href="./">阅读</a>
+          <a class="active" href="./admin">管理</a>
+        </nav>
+        <div class="topbar-spacer"></div>
+        <div class="topbar-note">登录与权限稍后接入</div>
+      </header>
+
+      <div class="body">
+        <aside class="sidebar" aria-label="文件树">
+          <div class="sidebar-head">
+            <h2>目录</h2>
+            <button type="button" class="btn btn-ghost" id="refreshBtn">刷新</button>
+          </div>
+          <div class="sidebar-scroll">
+            <div class="tree-label">全部文件</div>
+            <ul class="tree-files" id="fileList"></ul>
+            <div class="sidebar-empty" id="treeEmpty" hidden>荒漠待开垦：上传第一份 PDF。</div>
+          </div>
+        </aside>
+
+        <section class="main">
+          <div class="main-toolbar">
+            <h1>文件管理</h1>
+            <div class="topbar-spacer"></div>
+          </div>
+          <div class="main-stage">
+            <div class="admin-panel">
+              <div class="admin-card">
+                <h3>上传 PDF</h3>
+                <div class="upload-row">
+                  <input id="file" type="file" accept="application/pdf,.pdf" />
+                  <button type="button" class="btn btn-primary" id="uploadBtn">上传并加密保存</button>
+                </div>
+                <div class="status" id="status"></div>
+              </div>
+
+              <div class="admin-card">
+                <h3>已存文件</h3>
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>大小</th>
+                      <th>时间</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody"></tbody>
+                </table>
+                <div class="desert" id="tableDesert" hidden style="position: relative; min-height: 220px">
+                  <div id="desertArt"></div>
+                  <h2>您已来到知识荒漠区</h2>
+                  <p>管理台空空如也。上传一份 PDF，荒漠里就会长出第一棵文件。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        DESERT_SVG,
+        deleteFile,
+        formatSize,
+        href,
+        listFiles,
+        uploadPdf,
+      } from './assets/app.js'
+
+      const els = {
+        file: document.getElementById('file'),
+        uploadBtn: document.getElementById('uploadBtn'),
+        status: document.getElementById('status'),
+        tbody: document.getElementById('tbody'),
+        fileList: document.getElementById('fileList'),
+        treeEmpty: document.getElementById('treeEmpty'),
+        tableDesert: document.getElementById('tableDesert'),
+        desertArt: document.getElementById('desertArt'),
+        refreshBtn: document.getElementById('refreshBtn'),
+      }
+
+      els.desertArt.innerHTML = DESERT_SVG
+      document.querySelector('a[href="./"]').href = href('/')
+      document.querySelector('a[href="./admin"]').href = href('/admin')
+
+      function setStatus(text, isError) {
+        els.status.textContent = text || ''
+        els.status.classList.toggle('is-error', !!isError)
+      }
+
+      function render(files) {
+        els.fileList.innerHTML = ''
+        els.tbody.innerHTML = ''
+        els.treeEmpty.hidden = files.length > 0
+        els.tableDesert.hidden = files.length > 0
+
+        for (const f of files) {
+          const li = document.createElement('li')
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.innerHTML = `<span class="file-name"></span>`
+          btn.querySelector('.file-name').textContent = f.originalName
+          btn.addEventListener('click', () => {
+            location.href = `${href('/')}?id=${encodeURIComponent(f.id)}`
+          })
+          li.appendChild(btn)
+          els.fileList.appendChild(li)
+
+          const tr = document.createElement('tr')
+          tr.innerHTML = `
+            <td class="name"></td>
+            <td></td>
+            <td></td>
+            <td class="actions"></td>`
+          tr.children[0].textContent = f.originalName
+          tr.children[1].textContent = formatSize(f.size)
+          tr.children[2].textContent = new Date(f.createdAt).toLocaleString()
+          const actions = tr.children[3]
+          const openBtn = document.createElement('button')
+          openBtn.type = 'button'
+          openBtn.className = 'btn btn-ghost'
+          openBtn.textContent = '阅读'
+          openBtn.addEventListener('click', () => {
+            location.href = `${href('/')}?id=${encodeURIComponent(f.id)}`
+          })
+          const delBtn = document.createElement('button')
+          delBtn.type = 'button'
+          delBtn.className = 'btn btn-danger'
+          delBtn.textContent = '删除'
+          delBtn.addEventListener('click', async () => {
+            if (!confirm(`删除「${f.originalName}」？`)) return
+            try {
+              await deleteFile(f.id)
+              setStatus('已删除')
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+          actions.append(openBtn, delBtn)
+          els.tbody.appendChild(tr)
+        }
+      }
+
+      async function refresh() {
+        const files = await listFiles()
+        render(files)
+      }
+
+      els.uploadBtn.addEventListener('click', async () => {
+        const file = els.file.files && els.file.files[0]
+        if (!file) {
+          setStatus('请先选择 PDF', true)
+          return
+        }
+        els.uploadBtn.disabled = true
+        setStatus('上传中…')
+        try {
+          const saved = await uploadPdf(file)
+          els.file.value = ''
+          setStatus(`已保存：${saved.originalName}`)
+          await refresh()
+        } catch (e) {
+          setStatus(String(e.message || e), true)
+        } finally {
+          els.uploadBtn.disabled = false
+        }
+      })
+
+      els.refreshBtn.addEventListener('click', () => {
+        refresh().catch((e) => setStatus(String(e.message || e), true))
+      })
+
+      refresh().catch((e) => setStatus(String(e.message || e), true))
+    </script>
+  </body>
+</html>

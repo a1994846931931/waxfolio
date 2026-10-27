@@ -1,28 +1,32 @@
 # Third-Party Notices
 
-本文件列出本仓库直接依赖的开源组件及其许可，便于合规与溯源。
+本文件列出本仓库直接依赖的开源组件及其许可。
 
-> 这不是 `CONTRIBUTING.md`。  
 > - **`LICENSE`**：本项目自身的许可（MIT）  
-> - **`THIRD_PARTY_NOTICES.md`**（本文件）：第三方库的归属与许可摘要  
-> - **`CONTRIBUTING.md`**：如何参与贡献（流程、规范），与依赖清单无关  
+> - **`THIRD_PARTY_NOTICES.md`**（本文件）：第三方库摘要  
+> - **`CONTRIBUTING.md`**：贡献流程（若有），与依赖清单无关  
 
-当前仓库尚无运行时依赖；引入依赖后请在下表补充，并保留上游要求的版权声明。
+版本以 `package-lock.json` 为准。
 
 ## Runtime / direct dependencies
 
 | 名称 | 用途 | 许可 | 来源 |
 |------|------|------|------|
-| （暂无） | — | — | — |
+| dotenv | 加载 `.env` | BSD-2-Clause | https://github.com/motdotla/dotenv |
+| express | HTTP 服务 | MIT | https://github.com/expressjs/express |
+| multer | multipart 上传 | MIT | https://github.com/expressjs/multer |
+| nanoid | 文件 ID | MIT | https://github.com/ai/nanoid |
 
 ## Dev / build dependencies
 
 | 名称 | 用途 | 许可 | 来源 |
 |------|------|------|------|
-| （暂无） | — | — | — |
+| typescript | 类型检查与编译 | Apache-2.0 | https://github.com/microsoft/TypeScript |
+| tsx | 开发运行 TS | MIT | https://github.com/privatenumber/tsx |
+| @types/express | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/multer | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/node | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 
 ## 维护说明
 
-1. 新增或升级直接依赖时，更新本表（名称、版本或锁定范围、许可、项目主页或包地址）。  
-2. 若某依赖要求附带完整许可文本，可放在 `third_party/licenses/` 并在本表链接。  
-3. 可用工具辅助核对（例如 npm 的 `license-checker`），但合并前仍须人工确认。  
+新增或升级直接依赖时更新本表。需要完整许可文本时可放在 `third_party/licenses/`。
