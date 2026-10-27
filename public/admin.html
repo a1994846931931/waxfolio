@@ -19,25 +19,27 @@
       </header>
 
       <div class="body">
-        <aside class="sidebar" aria-label="文件树">
+        <aside class="sidebar" aria-label="目录树">
           <div class="sidebar-head">
             <h2>目录</h2>
-            <button type="button" class="btn btn-ghost" id="refreshBtn">刷新</button>
+            <div class="sidebar-actions">
+              <button type="button" class="btn btn-ghost" id="newFolderBtn" title="新建目录">新建</button>
+              <button type="button" class="btn btn-ghost" id="refreshBtn">刷新</button>
+            </div>
           </div>
           <div class="sidebar-scroll">
             <label class="search-field">
               <span class="visually-hidden">搜索</span>
               <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
             </label>
-            <div class="tree-label">全部文件</div>
-            <ul class="tree-files" id="fileList"></ul>
-            <div class="sidebar-empty" id="treeEmpty" hidden>荒漠待开垦：上传第一份 PDF。</div>
+            <ul class="tree-root" id="treeRoot"></ul>
+            <div class="sidebar-empty" id="treeEmpty" hidden>荒漠待开垦：上传第一份 PDF，或新建目录。</div>
           </div>
         </aside>
 
         <section class="main">
           <div class="main-toolbar">
-            <h1>文件管理</h1>
+            <h1 id="panelTitle">文件管理</h1>
             <div class="topbar-spacer"></div>
             <label class="search-field search-field-inline">
               <span class="visually-hidden">搜索表格</span>
@@ -46,13 +48,23 @@
           </div>
           <div class="main-stage">
             <div class="admin-panel">
+              <div class="admin-card" id="folderCard" hidden>
+                <h3>当前目录</h3>
+                <div class="folder-toolbar">
+                  <button type="button" class="btn btn-ghost" id="renameFolderBtn">重命名</button>
+                  <button type="button" class="btn btn-ghost" id="subFolderBtn">新建子目录</button>
+                  <button type="button" class="btn btn-danger" id="deleteFolderBtn">删除目录</button>
+                </div>
+                <p class="hint">删除目录前需先清空子目录；其中的文件会移到上一级（或未分类）。</p>
+              </div>
+
               <div class="admin-card">
                 <h3>上传 PDF</h3>
                 <div class="upload-row">
                   <input id="file" type="file" accept="application/pdf,.pdf" multiple />
                   <button type="button" class="btn btn-primary" id="uploadBtn">上传并加密保存</button>
                 </div>
-                <p class="hint">可一次选择多个 PDF，最多 20 个。</p>
+                <p class="hint" id="uploadHint">可一次选择多个 PDF，最多 20 个。将保存到「未分类」。</p>
                 <div class="status" id="status"></div>
               </div>
 
@@ -62,6 +74,7 @@
                   <thead>
                     <tr>
                       <th>名称</th>
+                      <th>目录</th>
                       <th>可见</th>
                       <th>大小</th>
                       <th>时间</th>
@@ -96,10 +109,19 @@
     <script type="module">
       import {
         DESERT_SVG,
+        FILE_ICO,
+        FOLDER_ICO,
+        buildFolderTree,
+        createFolder,
         deleteFile,
+        deleteFolder,
+        folderPathMap,
         formatSize,
         href,
         listFiles,
+        listFolders,
+        moveFile,
+        patchFolder,
         renameFile,
         setFileVisible,
         uploadPdfs,
@@ -108,25 +130,39 @@
       const els = {
         file: document.getElementById('file'),
         uploadBtn: document.getElementById('uploadBtn'),
+        uploadHint: document.getElementById('uploadHint'),
         status: document.getElementById('status'),
         tbody: document.getElementById('tbody'),
-        fileList: document.getElementById('fileList'),
+        treeRoot: document.getElementById('treeRoot'),
         treeEmpty: document.getElementById('treeEmpty'),
         tableDesert: document.getElementById('tableDesert'),
         tableEmpty: document.getElementById('tableEmpty'),
         desertArt: document.getElementById('desertArt'),
         refreshBtn: document.getElementById('refreshBtn'),
+        newFolderBtn: document.getElementById('newFolderBtn'),
         sideSearch: document.getElementById('sideSearch'),
         tableSearch: document.getElementById('tableSearch'),
         metaSheet: document.getElementById('metaSheet'),
         metaGrid: document.getElementById('metaGrid'),
+        panelTitle: document.getElementById('panelTitle'),
+        folderCard: document.getElementById('folderCard'),
+        renameFolderBtn: document.getElementById('renameFolderBtn'),
+        subFolderBtn: document.getElementById('subFolderBtn'),
+        deleteFolderBtn: document.getElementById('deleteFolderBtn'),
       }
 
       els.desertArt.innerHTML = DESERT_SVG
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
 
+      /** @type {'all'|'unfiled'|string} */
+      let selected = 'all'
+      /** Highlight a row after jumping from the tree. */
+      let focusedFileId = null
       let allFiles = []
+      let allFolders = []
+      let pathMap = new Map()
+      const collapsed = new Set()
 
       function setStatus(text, isError) {
         els.status.textContent = text || ''
@@ -137,16 +173,43 @@
         return (els.tableSearch.value || els.sideSearch.value || '').trim().toLowerCase()
       }
 
-      function filtered() {
+      function selectedFolder() {
+        if (typeof selected !== 'string' || selected === 'all' || selected === 'unfiled') return null
+        return allFolders.find((f) => f.id === selected) || null
+      }
+
+      function filesForView() {
         const q = query()
-        if (!q) return allFiles
-        return allFiles.filter((f) => f.originalName.toLowerCase().includes(q))
+        let rows = allFiles
+        if (selected === 'unfiled') rows = rows.filter((f) => !f.folderId)
+        else if (selected !== 'all') rows = rows.filter((f) => f.folderId === selected)
+        if (q) rows = rows.filter((f) => f.originalName.toLowerCase().includes(q))
+        return rows
+      }
+
+      function updateChrome() {
+        const folder = selectedFolder()
+        els.folderCard.hidden = !folder
+        if (selected === 'all') {
+          els.panelTitle.textContent = '全部文件'
+          els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
+        } else if (selected === 'unfiled') {
+          els.panelTitle.textContent = '未分类'
+          els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
+        } else if (folder) {
+          els.panelTitle.textContent = folder.name
+          els.uploadHint.textContent = `可一次选择多个 PDF，最多 20 个。将保存到「${pathMap.get(folder.id) || folder.name}」。`
+        } else {
+          selected = 'all'
+          els.panelTitle.textContent = '全部文件'
+        }
       }
 
       function showMeta(f) {
         const rows = [
           ['名称', f.originalName],
           ['ID', f.id],
+          ['目录', f.folderId ? pathMap.get(f.folderId) || f.folderId : '未分类'],
           ['可见', f.visible === false ? '隐藏' : '显示'],
           ['类型', f.mimeType],
           ['大小', `${formatSize(f.size)}（${f.size} 字节）`],
@@ -166,46 +229,207 @@
         els.metaSheet.showModal()
       }
 
-      function render() {
-        const files = filtered()
-        const hasAny = allFiles.length > 0
-        els.fileList.innerHTML = ''
-        els.tbody.innerHTML = ''
+      function folderOptionsHtml(currentId) {
+        const opts = [`<option value="">未分类</option>`]
+        const sorted = [...allFolders].sort((a, b) =>
+          (pathMap.get(a.id) || a.name).localeCompare(pathMap.get(b.id) || b.name, 'zh'),
+        )
+        for (const f of sorted) {
+          const label = pathMap.get(f.id) || f.name
+          const sel = f.id === currentId ? ' selected' : ''
+          opts.push(`<option value="${f.id}"${sel}>${escapeHtml(label)}</option>`)
+        }
+        return opts.join('')
+      }
+
+      function escapeHtml(s) {
+        return String(s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      }
+
+      function selectFileLocation(f) {
+        selected = f.folderId || 'unfiled'
+        focusedFileId = f.id
+        // Keep parent folders expanded so the file stays visible in the tree.
+        if (f.folderId) {
+          let cur = f.folderId
+          const seen = new Set()
+          while (cur && !seen.has(cur)) {
+            seen.add(cur)
+            collapsed.delete(cur)
+            cur = allFolders.find((x) => x.id === cur)?.parentId || null
+          }
+        }
+        render()
+        requestAnimationFrame(() => {
+          const row = els.tbody.querySelector(`tr[data-id="${CSS.escape(f.id)}"]`)
+          row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
+      }
+
+      function makeFileButton(f, { active = false } = {}) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.dataset.id = f.id
+        btn.className = [
+          active || focusedFileId === f.id ? 'active' : '',
+          f.visible === false ? 'is-hidden' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+        btn.innerHTML = `${FILE_ICO}<span class="file-name"></span>`
+        btn.querySelector('.file-name').textContent = f.originalName
+        btn.title = f.visible === false ? '已隐藏' : f.originalName
+        btn.addEventListener('click', () => selectFileLocation(f))
+        return btn
+      }
+
+      function makeFolderRow(node) {
+        const { folder, files, children } = node
+        const li = document.createElement('li')
+        li.className = 'tree-node'
+        const row = document.createElement('div')
+        row.className = 'tree-row'
+        const isOpen = !collapsed.has(folder.id)
+        const twist = document.createElement('button')
+        twist.type = 'button'
+        twist.className = 'tree-twist'
+        twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
+        twist.textContent = isOpen ? '▾' : '▸'
+        twist.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (collapsed.has(folder.id)) collapsed.delete(folder.id)
+          else collapsed.add(folder.id)
+          renderTree()
+        })
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = `tree-folder${selected === folder.id ? ' active' : ''}`
+        btn.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
+        btn.querySelector('.file-name').textContent = folder.name
+        btn.addEventListener('click', () => {
+          selected = folder.id
+          focusedFileId = null
+          render()
+        })
+        row.append(twist, btn)
+        li.appendChild(row)
+
+        if (isOpen) {
+          const kids = document.createElement('ul')
+          kids.className = 'tree-children'
+          for (const child of children) kids.appendChild(makeFolderRow(child))
+          for (const f of files) {
+            if (query() && !f.originalName.toLowerCase().includes(query())) continue
+            const fileLi = document.createElement('li')
+            fileLi.appendChild(makeFileButton(f))
+            kids.appendChild(fileLi)
+          }
+          li.appendChild(kids)
+        }
+        return li
+      }
+
+      function renderTree() {
+        const q = query()
+        const treeFiles = q
+          ? allFiles.filter((f) => f.originalName.toLowerCase().includes(q))
+          : allFiles
+        const tree = buildFolderTree(allFolders, treeFiles)
+        els.treeRoot.innerHTML = ''
+
+        const allLi = document.createElement('li')
+        allLi.className = 'tree-node'
+        const allBtn = document.createElement('button')
+        allBtn.type = 'button'
+        allBtn.className = `tree-folder${selected === 'all' ? ' active' : ''}`
+        allBtn.innerHTML = `<span class="file-name">全部文件</span>`
+        allBtn.addEventListener('click', () => {
+          selected = 'all'
+          focusedFileId = null
+          render()
+        })
+        allLi.appendChild(allBtn)
+        els.treeRoot.appendChild(allLi)
+
+        for (const node of tree.folders) els.treeRoot.appendChild(makeFolderRow(node))
+
+        const unfiledLi = document.createElement('li')
+        unfiledLi.className = 'tree-node'
+        const unfiledBtn = document.createElement('button')
+        unfiledBtn.type = 'button'
+        unfiledBtn.className = `tree-folder${selected === 'unfiled' ? ' active' : ''}`
+        unfiledBtn.innerHTML = `<span class="file-name">未分类</span>`
+        unfiledBtn.addEventListener('click', () => {
+          selected = 'unfiled'
+          focusedFileId = null
+          render()
+        })
+        unfiledLi.appendChild(unfiledBtn)
+        if (tree.unfiled.length) {
+          const kids = document.createElement('ul')
+          kids.className = 'tree-children'
+          for (const f of tree.unfiled) {
+            const fileLi = document.createElement('li')
+            fileLi.appendChild(makeFileButton(f))
+            kids.appendChild(fileLi)
+          }
+          unfiledLi.appendChild(kids)
+        }
+        els.treeRoot.appendChild(unfiledLi)
+
+        const hasAny = allFiles.length > 0 || allFolders.length > 0
         els.treeEmpty.hidden = hasAny
+      }
+
+      function renderTable() {
+        const files = filesForView()
+        const hasAny = allFiles.length > 0
+        els.tbody.innerHTML = ''
         els.tableDesert.hidden = hasAny
         els.tableEmpty.hidden = !hasAny || files.length > 0
         document.querySelector('.table').hidden = !hasAny
 
         for (const f of files) {
           const hidden = f.visible === false
-          const li = document.createElement('li')
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.className = hidden ? 'is-hidden' : ''
-          btn.innerHTML = `<span class="file-name"></span>`
-          btn.querySelector('.file-name').textContent = f.originalName
-          btn.title = hidden ? '已隐藏（读者侧不可见）' : f.originalName
-          btn.addEventListener('click', () => showMeta(f))
-          li.appendChild(btn)
-          els.fileList.appendChild(li)
-
           const tr = document.createElement('tr')
+          tr.dataset.id = f.id
           if (hidden) tr.classList.add('is-dim')
+          if (focusedFileId === f.id) tr.classList.add('is-focused')
           tr.innerHTML = `
             <td class="name"></td>
+            <td class="folder-cell"></td>
             <td></td>
             <td></td>
             <td></td>
             <td class="actions"></td>`
           tr.children[0].textContent = f.originalName
+          const move = document.createElement('select')
+          move.className = 'folder-select'
+          move.innerHTML = folderOptionsHtml(f.folderId)
+          move.addEventListener('change', async () => {
+            const next = move.value || null
+            try {
+              await moveFile(f.id, next)
+              setStatus('已移动')
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+              move.value = f.folderId || ''
+            }
+          })
+          tr.children[1].appendChild(move)
           const vis = document.createElement('span')
           vis.className = hidden ? 'badge badge-muted' : 'badge'
           vis.textContent = hidden ? '隐藏' : '显示'
-          tr.children[1].appendChild(vis)
-          tr.children[2].textContent = formatSize(f.size)
-          tr.children[3].textContent = new Date(f.createdAt).toLocaleString()
+          tr.children[2].appendChild(vis)
+          tr.children[3].textContent = formatSize(f.size)
+          tr.children[4].textContent = new Date(f.createdAt).toLocaleString()
 
-          const actions = tr.children[4]
+          const actions = tr.children[5]
           const metaBtn = document.createElement('button')
           metaBtn.type = 'button'
           metaBtn.className = 'btn btn-ghost'
@@ -272,8 +496,21 @@
         }
       }
 
+      function render() {
+        updateChrome()
+        renderTree()
+        renderTable()
+      }
+
       async function refresh() {
-        allFiles = await listFiles({ includeHidden: true })
+        ;[allFolders, allFiles] = await Promise.all([
+          listFolders(),
+          listFiles({ includeHidden: true }),
+        ])
+        pathMap = folderPathMap(allFolders)
+        if (typeof selected === 'string' && selected !== 'all' && selected !== 'unfiled') {
+          if (!allFolders.some((f) => f.id === selected)) selected = 'all'
+        }
         render()
       }
 
@@ -281,6 +518,21 @@
         if (source === 'side') els.tableSearch.value = els.sideSearch.value
         else els.sideSearch.value = els.tableSearch.value
         render()
+      }
+
+      async function promptNewFolder(parentId) {
+        const name = prompt(parentId ? '子目录名称' : '目录名称')
+        if (name == null) return
+        const trimmed = name.trim()
+        if (!trimmed) return
+        try {
+          const folder = await createFolder({ name: trimmed, parentId: parentId || null })
+          selected = folder.id
+          setStatus(`已创建目录「${folder.name}」`)
+          await refresh()
+        } catch (e) {
+          setStatus(String(e.message || e), true)
+        }
       }
 
       els.uploadBtn.addEventListener('click', async () => {
@@ -292,7 +544,8 @@
         els.uploadBtn.disabled = true
         setStatus(`上传中…（${picked.length} 个）`)
         try {
-          const saved = await uploadPdfs(picked)
+          const folder = selectedFolder()
+          const saved = await uploadPdfs(picked, { folderId: folder?.id || null })
           els.file.value = ''
           setStatus(`已保存 ${saved.length} 个文件`)
           await refresh()
@@ -305,6 +558,46 @@
 
       els.refreshBtn.addEventListener('click', () => {
         refresh().catch((e) => setStatus(String(e.message || e), true))
+      })
+      els.newFolderBtn.addEventListener('click', () => {
+        const folder = selectedFolder()
+        promptNewFolder(folder?.id || null)
+      })
+      els.subFolderBtn.addEventListener('click', () => {
+        const folder = selectedFolder()
+        if (folder) promptNewFolder(folder.id)
+      })
+      els.renameFolderBtn.addEventListener('click', async () => {
+        const folder = selectedFolder()
+        if (!folder) return
+        const next = prompt('新目录名', folder.name)
+        if (next == null) return
+        const name = next.trim()
+        if (!name || name === folder.name) return
+        try {
+          await patchFolder(folder.id, { name })
+          setStatus(`目录已重命名为「${name}」`)
+          await refresh()
+        } catch (e) {
+          setStatus(String(e.message || e), true)
+        }
+      })
+      els.deleteFolderBtn.addEventListener('click', async () => {
+        const folder = selectedFolder()
+        if (!folder) return
+        if (!confirm(`删除目录「${folder.name}」？其中的文件会移到上一级。`)) return
+        try {
+          await deleteFolder(folder.id)
+          selected = folder.parentId || 'all'
+          setStatus('目录已删除')
+          await refresh()
+        } catch (e) {
+          const msg =
+            e.message === 'folder_has_children'
+              ? '请先删除或移走子目录'
+              : String(e.message || e)
+          setStatus(msg, true)
+        }
       })
       els.sideSearch.addEventListener('input', () => onSearchInput('side'))
       els.tableSearch.addEventListener('input', () => onSearchInput('table'))

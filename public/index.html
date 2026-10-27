@@ -19,7 +19,7 @@
       </header>
 
       <div class="body">
-        <aside class="sidebar" aria-label="文件树">
+        <aside class="sidebar" aria-label="目录树">
           <div class="sidebar-head">
             <h2>目录</h2>
             <button type="button" class="btn btn-ghost" id="refreshBtn" title="刷新">刷新</button>
@@ -29,8 +29,7 @@
               <span class="visually-hidden">搜索</span>
               <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
             </label>
-            <div class="tree-label">全部文件</div>
-            <ul class="tree-files" id="fileList"></ul>
+            <ul class="tree-root" id="treeRoot"></ul>
             <div class="sidebar-empty" id="treeEmpty" hidden>还没有文件。去「管理」上传第一份 PDF。</div>
           </div>
         </aside>
@@ -61,6 +60,9 @@
     <script type="module">
       import {
         DESERT_SVG,
+        FILE_ICO,
+        FOLDER_ICO,
+        buildFolderTree,
         clearPdfPages,
         contentUrl,
         fetchPublicConfig,
@@ -68,11 +70,12 @@
         getFile,
         href,
         listFiles,
+        listFolders,
         renderPdfPages,
       } from './assets/app.js'
 
       const els = {
-        fileList: document.getElementById('fileList'),
+        treeRoot: document.getElementById('treeRoot'),
         treeEmpty: document.getElementById('treeEmpty'),
         desert: document.getElementById('desert'),
         desertArt: document.getElementById('desertArt'),
@@ -84,6 +87,7 @@
         refreshBtn: document.getElementById('refreshBtn'),
         closeBtn: document.getElementById('closeBtn'),
         openAdmin: document.getElementById('openAdmin'),
+        sideSearch: document.getElementById('sideSearch'),
       }
 
       els.desertArt.innerHTML = DESERT_SVG
@@ -92,9 +96,10 @@
 
       let selectedId = null
       let files = []
+      let folders = []
       let watermarkLabel = '内部预览'
       let renderSeq = 0
-      const sideSearch = document.getElementById('sideSearch')
+      const collapsed = new Set()
 
       function showDesert(show) {
         els.desert.hidden = !show
@@ -106,47 +111,116 @@
           clearPdfPages(els.pdfHost)
           els.docTitle.textContent = '未选择文件'
           els.docMeta.textContent = ''
-          for (const btn of els.fileList.querySelectorAll('button')) {
+          for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
             btn.classList.remove('active')
           }
         }
       }
 
-      function visibleFiles() {
-        const q = (sideSearch.value || '').trim().toLowerCase()
+      function query() {
+        return (els.sideSearch.value || '').trim().toLowerCase()
+      }
+
+      function filteredFiles() {
+        const q = query()
         if (!q) return files
         return files.filter((f) => f.originalName.toLowerCase().includes(q))
       }
 
+      function makeFileButton(f) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.dataset.id = f.id
+        if (f.id === selectedId) btn.classList.add('active')
+        btn.innerHTML = `${FILE_ICO}<span class="file-name"></span>`
+        btn.querySelector('.file-name').textContent = f.originalName
+        btn.addEventListener('click', () => openFile(f))
+        return btn
+      }
+
+      function makeFolderRow(node) {
+        const { folder, files: folderFiles, children } = node
+        const li = document.createElement('li')
+        li.className = 'tree-node'
+        const row = document.createElement('div')
+        row.className = 'tree-row'
+        const isOpen = !collapsed.has(folder.id)
+        const twist = document.createElement('button')
+        twist.type = 'button'
+        twist.className = 'tree-twist'
+        twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
+        twist.textContent = isOpen ? '▾' : '▸'
+        twist.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (collapsed.has(folder.id)) collapsed.delete(folder.id)
+          else collapsed.add(folder.id)
+          renderTree()
+        })
+        const label = document.createElement('div')
+        label.className = 'tree-folder-label'
+        label.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
+        label.querySelector('.file-name').textContent = folder.name
+        row.append(twist, label)
+        li.appendChild(row)
+
+        if (isOpen) {
+          const kids = document.createElement('ul')
+          kids.className = 'tree-children'
+          for (const child of children) kids.appendChild(makeFolderRow(child))
+          for (const f of folderFiles) {
+            const fileLi = document.createElement('li')
+            fileLi.appendChild(makeFileButton(f))
+            kids.appendChild(fileLi)
+          }
+          li.appendChild(kids)
+        }
+        return li
+      }
+
       function renderTree() {
-        const shown = visibleFiles()
-        els.fileList.innerHTML = ''
-        els.treeEmpty.hidden = files.length > 0
+        const shown = filteredFiles()
+        const tree = buildFolderTree(folders, shown)
+        els.treeRoot.innerHTML = ''
+
+        const hasContent =
+          tree.folders.length > 0 || tree.unfiled.length > 0 || folders.length > 0
         els.openAdmin.hidden = files.length > 0
-        if (files.length > 0 && shown.length === 0) {
+        if (files.length === 0 && folders.length === 0) {
+          els.treeEmpty.hidden = false
+          els.treeEmpty.textContent = '还没有文件。去「管理」上传第一份 PDF。'
+        } else if (files.length > 0 && shown.length === 0) {
           els.treeEmpty.hidden = false
           els.treeEmpty.textContent = '没有匹配的文件。'
-        } else if (files.length === 0) {
-          els.treeEmpty.textContent = '还没有文件。去「管理」上传第一份 PDF。'
+        } else {
+          els.treeEmpty.hidden = hasContent
         }
 
-        for (const f of shown) {
-          const li = document.createElement('li')
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.dataset.id = f.id
-          if (f.id === selectedId) btn.classList.add('active')
-          btn.innerHTML = `<svg class="file-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.086a1.5 1.5 0 0 1 1.06.44l2.914 2.914A1.5 1.5 0 0 1 14 4.414V14.5A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1.5v13h8V5H9.5A1.5 1.5 0 0 1 8 3.5V1.5H4.5z"/></svg><span class="file-name"></span>`
-          btn.querySelector('.file-name').textContent = f.originalName
-          btn.addEventListener('click', () => openFile(f))
-          li.appendChild(btn)
-          els.fileList.appendChild(li)
+        for (const node of tree.folders) els.treeRoot.appendChild(makeFolderRow(node))
+
+        if (tree.unfiled.length) {
+          const unfiledLi = document.createElement('li')
+          unfiledLi.className = 'tree-node'
+          if (tree.folders.length) {
+            const label = document.createElement('div')
+            label.className = 'tree-label'
+            label.textContent = '未分类'
+            unfiledLi.appendChild(label)
+          }
+          const kids = document.createElement('ul')
+          kids.className = 'tree-children'
+          for (const f of tree.unfiled) {
+            const fileLi = document.createElement('li')
+            fileLi.appendChild(makeFileButton(f))
+            kids.appendChild(fileLi)
+          }
+          unfiledLi.appendChild(kids)
+          els.treeRoot.appendChild(unfiledLi)
         }
       }
 
       async function openFile(f) {
         selectedId = f.id
-        for (const btn of els.fileList.querySelectorAll('button')) {
+        for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
           btn.classList.toggle('active', btn.dataset.id === f.id)
         }
         els.docTitle.textContent = f.originalName
@@ -169,7 +243,7 @@
       }
 
       async function refresh() {
-        files = await listFiles()
+        ;[folders, files] = await Promise.all([listFolders(), listFiles()])
         renderTree()
         if (selectedId) {
           const still = files.find((x) => x.id === selectedId)
@@ -187,12 +261,12 @@
         refresh().catch((e) => alert(String(e.message || e)))
       })
 
-      sideSearch.addEventListener('input', () => {
+      els.sideSearch.addEventListener('input', () => {
         renderTree()
       })
 
       els.desertCta.addEventListener('click', () => {
-        els.fileList.querySelector('button')?.focus()
+        els.treeRoot.querySelector('button[data-id]')?.focus()
         document.querySelector('.sidebar')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
       })
 
@@ -220,7 +294,6 @@
                 openFile(listed)
                 return
               }
-              // Admin may deep-link a hidden file; open by id without listing it.
               try {
                 const meta = await getFile(want)
                 if (meta) openFile(meta)

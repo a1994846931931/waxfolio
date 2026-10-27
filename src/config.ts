@@ -40,6 +40,10 @@ export const config = {
 export function ensureDataDirs(): void {
   fs.mkdirSync(config.blobsDir, { recursive: true })
   if (!fs.existsSync(config.catalogPath)) {
-    fs.writeFileSync(config.catalogPath, '[]\n', 'utf8')
+    fs.writeFileSync(
+      config.catalogPath,
+      `${JSON.stringify({ version: 1, folders: [], files: [] }, null, 2)}\n`,
+      'utf8',
+    )
   }
 }

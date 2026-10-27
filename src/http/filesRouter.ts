@@ -47,7 +47,13 @@ filesRouter.get('/', (req, res) => {
     req.query.includeHidden === 'true' ||
     req.query.scope === 'admin'
   const q = typeof req.query.q === 'string' ? req.query.q : undefined
-  res.json({ files: listStoredFiles({ includeHidden, q }) })
+  let folderId: string | null | undefined
+  if (req.query.folderId === '' || req.query.folderId === 'null') {
+    folderId = null
+  } else if (typeof req.query.folderId === 'string') {
+    folderId = req.query.folderId
+  }
+  res.json({ files: listStoredFiles({ includeHidden, q, folderId }) })
 })
 
 filesRouter.get('/:id', (req, res) => {
@@ -94,6 +100,10 @@ filesRouter.post(
       return
     }
 
+    let folderId: string | null = null
+    const rawFolder = typeof req.body?.folderId === 'string' ? req.body.folderId.trim() : ''
+    if (rawFolder && rawFolder !== 'null') folderId = rawFolder
+
     const saved = []
     const errors: { name: string; error: string }[] = []
 
@@ -109,11 +119,16 @@ filesRouter.post(
             id: nanoid(16),
             originalName: name,
             plaintext: file.buffer,
+            folderId,
           }),
         )
       } catch (err) {
+        const code = (err as { code?: string }).code
         console.error('[files/upload]', err)
-        errors.push({ name, error: 'store_failed' })
+        errors.push({
+          name,
+          error: code === 'FOLDER_NOT_FOUND' ? 'folder_not_found' : 'store_failed',
+        })
       }
     }
 
@@ -132,8 +147,16 @@ filesRouter.post(
 )
 
 filesRouter.patch('/:id', (req, res) => {
-  const body = (req.body || {}) as { originalName?: unknown; visible?: unknown }
-  const patch: { originalName?: string; visible?: boolean } = {}
+  const body = (req.body || {}) as {
+    originalName?: unknown
+    visible?: unknown
+    folderId?: unknown
+  }
+  const patch: {
+    originalName?: string
+    visible?: boolean
+    folderId?: string | null
+  } = {}
 
   if (body.originalName !== undefined) {
     if (typeof body.originalName !== 'string') {
@@ -149,8 +172,19 @@ filesRouter.patch('/:id', (req, res) => {
     }
     patch.visible = body.visible
   }
+  if (body.folderId !== undefined) {
+    if (body.folderId !== null && typeof body.folderId !== 'string') {
+      res.status(400).json({ error: 'invalid_folder' })
+      return
+    }
+    patch.folderId = body.folderId as string | null
+  }
 
-  if (patch.originalName === undefined && patch.visible === undefined) {
+  if (
+    patch.originalName === undefined &&
+    patch.visible === undefined &&
+    patch.folderId === undefined
+  ) {
     res.status(400).json({ error: 'empty_patch' })
     return
   }
@@ -166,6 +200,10 @@ filesRouter.patch('/:id', (req, res) => {
     const code = (err as { code?: string }).code
     if (code === 'INVALID_NAME') {
       res.status(400).json({ error: 'invalid_name' })
+      return
+    }
+    if (code === 'FOLDER_NOT_FOUND') {
+      res.status(400).json({ error: 'folder_not_found' })
       return
     }
     console.error('[files/patch]', err)

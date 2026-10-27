@@ -29,6 +29,7 @@ export function storePdf(params: {
   id: string
   originalName: string
   plaintext: Buffer
+  folderId?: string | null
 }): FileRecord {
   const mimeType = 'application/pdf'
   const contentSha256 = sha256Hex(params.plaintext)
@@ -48,6 +49,7 @@ export function storePdf(params: {
     createdAt: now,
     updatedAt: now,
     visible: true,
+    folderId: params.folderId ?? null,
   }
   try {
     addFile(record)

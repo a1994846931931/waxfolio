@@ -4,6 +4,7 @@ import express from 'express'
 import multer from 'multer'
 import { config } from './config.js'
 import { filesRouter } from './http/filesRouter.js'
+import { foldersRouter } from './http/foldersRouter.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const publicDir = path.resolve(__dirname, '../public')
@@ -30,6 +31,7 @@ export function createApp() {
     })
   })
 
+  base.use('/api/folders', foldersRouter)
   base.use('/api/files', filesRouter)
   base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
   base.use(express.static(publicDir))

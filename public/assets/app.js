@@ -14,6 +14,11 @@ export function apiUrl(suffix = '') {
   return `${p}/api/files${suffix}`
 }
 
+export function foldersApiUrl(suffix = '') {
+  const p = publicPrefix()
+  return `${p}/api/folders${suffix}`
+}
+
 export function href(path) {
   const p = publicPrefix()
   if (!path.startsWith('/')) path = `/${path}`
@@ -27,17 +32,54 @@ export function formatSize(n) {
 }
 
 /**
- * @param {{ includeHidden?: boolean, q?: string }} [opts]
+ * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null }} [opts]
  */
 export async function listFiles(opts = {}) {
   const params = new URLSearchParams()
   if (opts.includeHidden) params.set('includeHidden', '1')
   if (opts.q) params.set('q', opts.q)
+  if (opts.folderId === null) params.set('folderId', 'null')
+  else if (opts.folderId !== undefined) params.set('folderId', opts.folderId)
   const qs = params.toString()
   const res = await fetch(apiUrl(qs ? `?${qs}` : ''))
   if (!res.ok) throw new Error('list_failed')
   const data = await res.json()
   return data.files || []
+}
+
+export async function listFolders() {
+  const res = await fetch(foldersApiUrl(''))
+  if (!res.ok) throw new Error('folders_list_failed')
+  const data = await res.json()
+  return data.folders || []
+}
+
+export async function createFolder({ name, parentId = null, sort = 0 }) {
+  const res = await fetch(foldersApiUrl(''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, parentId, sort }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'folder_create_failed')
+  return data.folder
+}
+
+export async function patchFolder(id, patch) {
+  const res = await fetch(foldersApiUrl(`/${id}`), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'folder_patch_failed')
+  return data.folder
+}
+
+export async function deleteFolder(id) {
+  const res = await fetch(foldersApiUrl(`/${id}`), { method: 'DELETE' })
+  if (res.status === 409) throw new Error('folder_has_children')
+  if (!res.ok && res.status !== 204) throw new Error('folder_delete_failed')
 }
 
 export async function getFile(id) {
@@ -48,11 +90,12 @@ export async function getFile(id) {
 }
 
 /** Upload one or many PDFs. Returns saved records. */
-export async function uploadPdfs(files) {
+export async function uploadPdfs(files, opts = {}) {
   const list = Array.from(files || [])
   if (list.length === 0) throw new Error('file_required')
   const body = new FormData()
   for (const file of list) body.append('files', file)
+  if (opts.folderId) body.append('folderId', opts.folderId)
   const res = await fetch(apiUrl(''), { method: 'POST', body })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'upload_failed')
@@ -83,6 +126,80 @@ export async function renameFile(id, originalName) {
 export async function setFileVisible(id, visible) {
   return patchFile(id, { visible })
 }
+
+export async function moveFile(id, folderId) {
+  return patchFile(id, { folderId })
+}
+
+/** Folder path labels: id → "A / B / C" */
+export function folderPathMap(folders) {
+  const byId = new Map(folders.map((f) => [f.id, f]))
+  const cache = new Map()
+  function pathOf(id) {
+    if (cache.has(id)) return cache.get(id)
+    const parts = []
+    let cur = id
+    const seen = new Set()
+    while (cur && byId.has(cur) && !seen.has(cur)) {
+      seen.add(cur)
+      const f = byId.get(cur)
+      parts.unshift(f.name)
+      cur = f.parentId
+    }
+    const label = parts.join(' / ')
+    cache.set(id, label)
+    return label
+  }
+  const map = new Map()
+  for (const f of folders) map.set(f.id, pathOf(f.id))
+  return map
+}
+
+/**
+ * Build nested nodes for sidebar rendering.
+ * @returns {{ folders: object[], unfiled: object[] }}
+ */
+export function buildFolderTree(folders, files) {
+  const byParent = new Map()
+  for (const f of folders) {
+    const key = f.parentId || ''
+    if (!byParent.has(key)) byParent.set(key, [])
+    byParent.get(key).push(f)
+  }
+  for (const list of byParent.values()) {
+    list.sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'zh'))
+  }
+
+  const filesByFolder = new Map()
+  const unfiled = []
+  for (const file of files) {
+    if (!file.folderId) {
+      unfiled.push(file)
+      continue
+    }
+    if (!filesByFolder.has(file.folderId)) filesByFolder.set(file.folderId, [])
+    filesByFolder.get(file.folderId).push(file)
+  }
+  for (const list of filesByFolder.values()) {
+    list.sort((a, b) => a.originalName.localeCompare(b.originalName, 'zh'))
+  }
+  unfiled.sort((a, b) => a.originalName.localeCompare(b.originalName, 'zh'))
+
+  function walk(parentId) {
+    const kids = byParent.get(parentId || '') || []
+    return kids.map((folder) => ({
+      folder,
+      files: filesByFolder.get(folder.id) || [],
+      children: walk(folder.id),
+    }))
+  }
+
+  return { folders: walk(null), unfiled }
+}
+
+export const FOLDER_ICO = `<svg class="folder-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.379a1.5 1.5 0 0 1 1.06.44l.622.62H13A1.5 1.5 0 0 1 14.5 4v8A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"/></svg>`
+
+export const FILE_ICO = `<svg class="file-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.086a1.5 1.5 0 0 1 1.06.44l2.914 2.914A1.5 1.5 0 0 1 14 4.414V14.5A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1.5v13h8V5H9.5A1.5 1.5 0 0 1 8 3.5V1.5H4.5z"/></svg>`
 
 export async function deleteFile(id) {
   const res = await fetch(apiUrl(`/${id}`), { method: 'DELETE' })

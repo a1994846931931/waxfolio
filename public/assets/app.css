@@ -152,13 +152,53 @@ a {
   padding: 4px 8px 16px;
 }
 
-.tree-root {
+.sidebar-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.tree-root,
+.tree-children,
+.tree-files {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.tree-label {
+.tree-children {
+  padding-left: 14px;
+}
+
+.tree-node {
+  margin: 0;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+
+.tree-twist {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.tree-twist:hover {
+  color: var(--ink);
+}
+
+.tree-label,
+.tree-folder-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -168,12 +208,44 @@ a {
   font-weight: 500;
   color: var(--ink-soft);
   user-select: none;
+  min-width: 0;
+  flex: 1;
 }
 
-.tree-files {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 6px;
+.tree-folder,
+.tree-root > .tree-node > button,
+.tree-children > li > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
+  min-width: 0;
+  flex: 1;
+}
+
+.tree-folder:hover,
+.tree-root > .tree-node > button:hover,
+.tree-children > li > button:hover {
+  background: var(--bg-hover);
+}
+
+.tree-folder.active,
+.tree-root > .tree-node > button.active,
+.tree-children > li > button.active {
+  background: var(--bg-active);
+}
+
+.tree-folder:active,
+.tree-children > li > button:active {
+  transform: scale(0.99);
 }
 
 .tree-files li button {
@@ -188,26 +260,19 @@ a {
   border-radius: var(--radius);
   color: var(--ink);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
-.tree-files li button:hover {
-  background: var(--bg-hover);
-}
-
-.tree-files li button.active {
-  background: var(--bg-active);
-}
-
-.tree-files li button:active {
-  transform: scale(0.99);
-}
-
-.file-ico {
+.file-ico,
+.folder-ico {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   opacity: 0.55;
+}
+
+.folder-ico {
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .file-name {
@@ -215,6 +280,27 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13.5px;
+}
+
+.folder-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.folder-select {
+  max-width: 180px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 4px 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.folder-cell {
+  max-width: 200px;
 }
 
 .sidebar-empty {
@@ -473,6 +559,10 @@ a {
 
 .table tbody tr:hover {
   background: var(--bg-hover);
+}
+
+.table tbody tr.is-focused {
+  background: var(--accent-soft);
 }
 
 .table .name {
