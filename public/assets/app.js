@@ -32,7 +32,7 @@ export function formatSize(n) {
 }
 
 /**
- * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null }} [opts]
+ * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null, trash?: boolean|'all' }} [opts]
  */
 export async function listFiles(opts = {}) {
   const params = new URLSearchParams()
@@ -40,6 +40,8 @@ export async function listFiles(opts = {}) {
   if (opts.q) params.set('q', opts.q)
   if (opts.folderId === null) params.set('folderId', 'null')
   else if (opts.folderId !== undefined) params.set('folderId', opts.folderId)
+  if (opts.trash === true) params.set('trash', '1')
+  else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
   const res = await fetch(apiUrl(qs ? `?${qs}` : ''))
   if (!res.ok) throw new Error('list_failed')
@@ -47,8 +49,13 @@ export async function listFiles(opts = {}) {
   return data.files || []
 }
 
-export async function listFolders() {
-  const res = await fetch(foldersApiUrl(''))
+/** @param {{ trash?: boolean|'all' }} [opts] */
+export async function listFolders(opts = {}) {
+  const params = new URLSearchParams()
+  if (opts.trash === true) params.set('trash', '1')
+  else if (opts.trash === 'all') params.set('trash', 'all')
+  const qs = params.toString()
+  const res = await fetch(foldersApiUrl(qs ? `?${qs}` : ''))
   if (!res.ok) throw new Error('folders_list_failed')
   const data = await res.json()
   return data.folders || []
@@ -76,10 +83,29 @@ export async function patchFolder(id, patch) {
   return data.folder
 }
 
+/** Soft-delete folder (cascade into trash). */
 export async function deleteFolder(id) {
   const res = await fetch(foldersApiUrl(`/${id}`), { method: 'DELETE' })
-  if (res.status === 409) throw new Error('folder_has_children')
-  if (!res.ok && res.status !== 204) throw new Error('folder_delete_failed')
+  if (!res.ok && res.status !== 204) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || 'folder_delete_failed')
+  }
+}
+
+export async function restoreFolder(id) {
+  const res = await fetch(foldersApiUrl(`/${id}/restore`), { method: 'POST' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'folder_restore_failed')
+  return data.folder
+}
+
+/** Permanently remove a trashed folder (+ cascade). */
+export async function purgeFolder(id) {
+  const res = await fetch(foldersApiUrl(`/${id}?purge=1`), { method: 'DELETE' })
+  if (!res.ok && res.status !== 204) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || 'folder_purge_failed')
+  }
 }
 
 export async function getFile(id) {
@@ -201,9 +227,29 @@ export const FOLDER_ICO = `<svg class="folder-ico" viewBox="0 0 16 16" aria-hidd
 
 export const FILE_ICO = `<svg class="file-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.086a1.5 1.5 0 0 1 1.06.44l2.914 2.914A1.5 1.5 0 0 1 14 4.414V14.5A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1.5v13h8V5H9.5A1.5 1.5 0 0 1 8 3.5V1.5H4.5z"/></svg>`
 
+/** Soft-delete file into trash. */
 export async function deleteFile(id) {
   const res = await fetch(apiUrl(`/${id}`), { method: 'DELETE' })
-  if (!res.ok && res.status !== 204) throw new Error('delete_failed')
+  if (!res.ok && res.status !== 204) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || 'delete_failed')
+  }
+}
+
+export async function restoreFile(id) {
+  const res = await fetch(apiUrl(`/${id}/restore`), { method: 'POST' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'restore_failed')
+  return data.file
+}
+
+/** Permanently remove a trashed file (+ blob). */
+export async function purgeFile(id) {
+  const res = await fetch(apiUrl(`/${id}?purge=1`), { method: 'DELETE' })
+  if (!res.ok && res.status !== 204) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.error || 'purge_failed')
+  }
 }
 
 export function contentUrl(id) {

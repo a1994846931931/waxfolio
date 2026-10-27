@@ -3,11 +3,13 @@ import multer from 'multer'
 import { nanoid } from 'nanoid'
 import { config } from '../config.js'
 import {
-  deleteStored,
   getStoredFile,
   listStoredFiles,
   patchStoredFile,
+  purgeStored,
   readDecrypted,
+  restoreStored,
+  softDeleteStored,
   storePdf,
 } from '../storage/blobStore.js'
 import { decodeUploadFilename } from '../util/filenameEncoding.js'
@@ -53,7 +55,13 @@ filesRouter.get('/', (req, res) => {
   } else if (typeof req.query.folderId === 'string') {
     folderId = req.query.folderId
   }
-  res.json({ files: listStoredFiles({ includeHidden, q, folderId }) })
+  const trash =
+    req.query.trash === '1' || req.query.trash === 'true'
+      ? true
+      : req.query.trash === 'all'
+        ? ('all' as const)
+        : false
+  res.json({ files: listStoredFiles({ includeHidden, q, folderId, trash }) })
 })
 
 filesRouter.get('/:id', (req, res) => {
@@ -63,6 +71,20 @@ filesRouter.get('/:id', (req, res) => {
     return
   }
   res.json({ file: record })
+})
+
+filesRouter.post('/:id/restore', (req, res) => {
+  try {
+    const file = restoreStored(req.params.id)
+    if (!file) {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    res.json({ file })
+  } catch (err) {
+    console.error('[files/restore]', err)
+    res.status(500).json({ error: 'restore_failed' })
+  }
 })
 
 filesRouter.get('/:id/content', (req, res) => {
@@ -127,7 +149,12 @@ filesRouter.post(
         console.error('[files/upload]', err)
         errors.push({
           name,
-          error: code === 'FOLDER_NOT_FOUND' ? 'folder_not_found' : 'store_failed',
+          error:
+            code === 'FOLDER_NOT_FOUND'
+              ? 'folder_not_found'
+              : code === 'FOLDER_IN_TRASH'
+                ? 'folder_in_trash'
+                : 'store_failed',
         })
       }
     }
@@ -206,17 +233,37 @@ filesRouter.patch('/:id', (req, res) => {
       res.status(400).json({ error: 'folder_not_found' })
       return
     }
+    if (code === 'FOLDER_IN_TRASH' || code === 'FILE_IN_TRASH') {
+      res.status(409).json({ error: 'in_trash' })
+      return
+    }
     console.error('[files/patch]', err)
     res.status(500).json({ error: 'patch_failed' })
   }
 })
 
 filesRouter.delete('/:id', (req, res) => {
+  const purge =
+    req.query.purge === '1' || req.query.purge === 'true'
   const existed = getStoredFile(req.params.id)
   if (!existed) {
     res.status(404).json({ error: 'not_found' })
     return
   }
-  deleteStored(req.params.id)
-  res.status(204).end()
+  try {
+    if (purge) {
+      purgeStored(req.params.id)
+    } else {
+      softDeleteStored(req.params.id)
+    }
+    res.status(204).end()
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'NOT_IN_TRASH') {
+      res.status(409).json({ error: 'not_in_trash' })
+      return
+    }
+    console.error('[files/delete]', err)
+    res.status(500).json({ error: 'delete_failed' })
+  }
 })

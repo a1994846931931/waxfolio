@@ -55,10 +55,10 @@
                   <button type="button" class="btn btn-ghost" id="subFolderBtn">新建子目录</button>
                   <button type="button" class="btn btn-danger" id="deleteFolderBtn">删除目录</button>
                 </div>
-                <p class="hint">删除目录前需先清空子目录；其中的文件会移到上一级（或未分类）。</p>
+                <p class="hint">删除目录会将其与下级目录、其中的文件一并移入回收站，可稍后恢复。</p>
               </div>
 
-              <div class="admin-card">
+              <div class="admin-card" id="uploadCard">
                 <h3>上传 PDF</h3>
                 <div class="upload-row">
                   <input id="file" type="file" accept="application/pdf,.pdf" multiple />
@@ -68,10 +68,10 @@
                 <div class="status" id="status"></div>
               </div>
 
-              <div class="admin-card">
-                <h3>已存文件</h3>
-                <table class="table">
-                  <thead>
+              <div class="admin-card" id="filesCard">
+                <h3 id="filesCardTitle">已存文件</h3>
+                <table class="table" id="filesTable">
+                  <thead id="filesHead">
                     <tr>
                       <th>名称</th>
                       <th>目录</th>
@@ -122,7 +122,11 @@
         listFolders,
         moveFile,
         patchFolder,
+        purgeFile,
+        purgeFolder,
         renameFile,
+        restoreFile,
+        restoreFolder,
         setFileVisible,
         uploadPdfs,
       } from './assets/app.js'
@@ -131,8 +135,12 @@
         file: document.getElementById('file'),
         uploadBtn: document.getElementById('uploadBtn'),
         uploadHint: document.getElementById('uploadHint'),
+        uploadCard: document.getElementById('uploadCard'),
         status: document.getElementById('status'),
         tbody: document.getElementById('tbody'),
+        filesHead: document.getElementById('filesHead'),
+        filesCardTitle: document.getElementById('filesCardTitle'),
+        filesTable: document.getElementById('filesTable'),
         treeRoot: document.getElementById('treeRoot'),
         treeEmpty: document.getElementById('treeEmpty'),
         tableDesert: document.getElementById('tableDesert'),
@@ -155,12 +163,14 @@
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
 
-      /** @type {'all'|'unfiled'|string} */
+      /** @type {'all'|'unfiled'|'trash'|string} */
       let selected = 'all'
       /** Highlight a row after jumping from the tree. */
       let focusedFileId = null
       let allFiles = []
       let allFolders = []
+      let trashFiles = []
+      let trashFolders = []
       let pathMap = new Map()
       const collapsed = new Set()
 
@@ -173,8 +183,14 @@
         return (els.tableSearch.value || els.sideSearch.value || '').trim().toLowerCase()
       }
 
+      function isTrashView() {
+        return selected === 'trash'
+      }
+
       function selectedFolder() {
-        if (typeof selected !== 'string' || selected === 'all' || selected === 'unfiled') return null
+        if (typeof selected !== 'string' || selected === 'all' || selected === 'unfiled' || selected === 'trash') {
+          return null
+        }
         return allFolders.find((f) => f.id === selected) || null
       }
 
@@ -182,14 +198,34 @@
         const q = query()
         let rows = allFiles
         if (selected === 'unfiled') rows = rows.filter((f) => !f.folderId)
-        else if (selected !== 'all') rows = rows.filter((f) => f.folderId === selected)
+        else if (selected !== 'all' && selected !== 'trash') {
+          rows = rows.filter((f) => f.folderId === selected)
+        }
         if (q) rows = rows.filter((f) => f.originalName.toLowerCase().includes(q))
         return rows
       }
 
+      function trashItemsForView() {
+        const q = query()
+        const folders = trashFolders.filter((f) => !q || f.name.toLowerCase().includes(q))
+        const files = trashFiles.filter((f) => !q || f.originalName.toLowerCase().includes(q))
+        return { folders, files }
+      }
+
       function updateChrome() {
+        const trash = isTrashView()
         const folder = selectedFolder()
-        els.folderCard.hidden = !folder
+        els.folderCard.hidden = !folder || trash
+        els.uploadCard.hidden = trash
+        els.newFolderBtn.disabled = trash
+
+        if (trash) {
+          els.panelTitle.textContent = '回收站'
+          els.filesCardTitle.textContent = '已删除'
+          return
+        }
+
+        els.filesCardTitle.textContent = '已存文件'
         if (selected === 'all') {
           els.panelTitle.textContent = '全部文件'
           els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
@@ -216,6 +252,7 @@
           ['内容 SHA-256', f.contentSha256],
           ['创建时间', new Date(f.createdAt).toLocaleString()],
           ['更新时间', new Date(f.updatedAt || f.createdAt).toLocaleString()],
+          ['删除时间', f.deletedAt ? new Date(f.deletedAt).toLocaleString() : '—'],
         ]
         els.metaGrid.innerHTML = ''
         for (const [k, v] of rows) {
@@ -253,7 +290,6 @@
       function selectFileLocation(f) {
         selected = f.folderId || 'unfiled'
         focusedFileId = f.id
-        // Keep parent folders expanded so the file stays visible in the tree.
         if (f.folderId) {
           let cur = f.folderId
           const seen = new Set()
@@ -381,17 +417,189 @@
         }
         els.treeRoot.appendChild(unfiledLi)
 
-        const hasAny = allFiles.length > 0 || allFolders.length > 0
+        const trashCount = trashFiles.length + trashFolders.length
+        const trashLi = document.createElement('li')
+        trashLi.className = 'tree-node tree-trash'
+        const trashBtn = document.createElement('button')
+        trashBtn.type = 'button'
+        trashBtn.className = `tree-folder${selected === 'trash' ? ' active' : ''}`
+        trashBtn.innerHTML = `<span class="file-name">回收站${trashCount ? ` (${trashCount})` : ''}</span>`
+        trashBtn.addEventListener('click', () => {
+          selected = 'trash'
+          focusedFileId = null
+          render()
+        })
+        trashLi.appendChild(trashBtn)
+        els.treeRoot.appendChild(trashLi)
+
+        const hasAny = allFiles.length > 0 || allFolders.length > 0 || trashCount > 0
         els.treeEmpty.hidden = hasAny
       }
 
+      function renderTrashTable() {
+        const { folders, files } = trashItemsForView()
+        const hasAny = trashFolders.length + trashFiles.length > 0
+        els.filesHead.innerHTML = `
+          <tr>
+            <th>类型</th>
+            <th>名称</th>
+            <th>原位置</th>
+            <th>删除时间</th>
+            <th></th>
+          </tr>`
+        els.tbody.innerHTML = ''
+        els.tableDesert.hidden = true
+        els.tableEmpty.hidden = !hasAny || folders.length + files.length > 0
+        els.filesTable.hidden = !hasAny
+        if (!hasAny) {
+          els.tableEmpty.hidden = false
+          els.tableEmpty.textContent = '回收站是空的。'
+          return
+        }
+        els.tableEmpty.textContent = '没有匹配的项目。'
+
+        for (const folder of folders) {
+          const tr = document.createElement('tr')
+          tr.dataset.folderId = folder.id
+          tr.innerHTML = `<td></td><td class="name"></td><td></td><td></td><td class="actions"></td>`
+          const type = document.createElement('span')
+          type.className = 'badge badge-muted'
+          type.textContent = '目录'
+          tr.children[0].appendChild(type)
+          tr.children[1].textContent = folder.name
+          const parent = folder.parentId
+            ? trashFolders.find((f) => f.id === folder.parentId) ||
+              allFolders.find((f) => f.id === folder.parentId)
+            : null
+          tr.children[2].textContent = parent
+            ? pathMap.get(parent.id) || parent.name
+            : '根目录'
+          tr.children[3].textContent = folder.deletedAt
+            ? new Date(folder.deletedAt).toLocaleString()
+            : '—'
+
+          const restoreBtn = document.createElement('button')
+          restoreBtn.type = 'button'
+          restoreBtn.className = 'btn btn-ghost'
+          restoreBtn.textContent = '恢复'
+          restoreBtn.addEventListener('click', async () => {
+            try {
+              await restoreFolder(folder.id)
+              selected = folder.id
+              setStatus(`已恢复目录「${folder.name}」及下级`)
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
+          const purgeBtn = document.createElement('button')
+          purgeBtn.type = 'button'
+          purgeBtn.className = 'btn btn-danger'
+          purgeBtn.textContent = '彻底删除'
+          purgeBtn.addEventListener('click', async () => {
+            if (
+              !confirm(
+                `彻底删除目录「${folder.name}」及其下已删文件？此操作不可恢复。`,
+              )
+            ) {
+              return
+            }
+            try {
+              await purgeFolder(folder.id)
+              setStatus('目录已彻底删除')
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
+          tr.children[4].append(restoreBtn, purgeBtn)
+          els.tbody.appendChild(tr)
+        }
+
+        for (const f of files) {
+          const tr = document.createElement('tr')
+          tr.dataset.id = f.id
+          tr.innerHTML = `<td></td><td class="name"></td><td></td><td></td><td class="actions"></td>`
+          const type = document.createElement('span')
+          type.className = 'badge'
+          type.textContent = '文件'
+          tr.children[0].appendChild(type)
+          tr.children[1].textContent = f.originalName
+          tr.children[2].textContent = f.folderId
+            ? pathMap.get(f.folderId) ||
+              trashFolders.find((x) => x.id === f.folderId)?.name ||
+              f.folderId
+            : '未分类'
+          tr.children[3].textContent = f.deletedAt
+            ? new Date(f.deletedAt).toLocaleString()
+            : '—'
+
+          const metaBtn = document.createElement('button')
+          metaBtn.type = 'button'
+          metaBtn.className = 'btn btn-ghost'
+          metaBtn.textContent = '信息'
+          metaBtn.addEventListener('click', () => showMeta(f))
+
+          const restoreBtn = document.createElement('button')
+          restoreBtn.type = 'button'
+          restoreBtn.className = 'btn btn-ghost'
+          restoreBtn.textContent = '恢复'
+          restoreBtn.addEventListener('click', async () => {
+            try {
+              const restored = await restoreFile(f.id)
+              selected = restored.folderId || 'unfiled'
+              focusedFileId = restored.id
+              setStatus(`已恢复「${restored.originalName}」`)
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
+          const purgeBtn = document.createElement('button')
+          purgeBtn.type = 'button'
+          purgeBtn.className = 'btn btn-danger'
+          purgeBtn.textContent = '彻底删除'
+          purgeBtn.addEventListener('click', async () => {
+            if (!confirm(`彻底删除「${f.originalName}」？密文将一并清除，不可恢复。`)) return
+            try {
+              await purgeFile(f.id)
+              setStatus('已彻底删除')
+              await refresh()
+            } catch (e) {
+              setStatus(String(e.message || e), true)
+            }
+          })
+
+          tr.children[4].append(metaBtn, restoreBtn, purgeBtn)
+          els.tbody.appendChild(tr)
+        }
+      }
+
       function renderTable() {
+        if (isTrashView()) {
+          renderTrashTable()
+          return
+        }
+
+        els.filesHead.innerHTML = `
+          <tr>
+            <th>名称</th>
+            <th>目录</th>
+            <th>可见</th>
+            <th>大小</th>
+            <th>时间</th>
+            <th></th>
+          </tr>`
         const files = filesForView()
         const hasAny = allFiles.length > 0
         els.tbody.innerHTML = ''
         els.tableDesert.hidden = hasAny
         els.tableEmpty.hidden = !hasAny || files.length > 0
-        document.querySelector('.table').hidden = !hasAny
+        els.tableEmpty.textContent = '没有匹配的文件。'
+        els.filesTable.hidden = !hasAny
 
         for (const f of files) {
           const hidden = f.visible === false
@@ -481,10 +689,10 @@
           delBtn.className = 'btn btn-danger'
           delBtn.textContent = '删除'
           delBtn.addEventListener('click', async () => {
-            if (!confirm(`删除「${f.originalName}」？`)) return
+            if (!confirm(`将「${f.originalName}」移入回收站？`)) return
             try {
               await deleteFile(f.id)
-              setStatus('已删除')
+              setStatus('已移入回收站')
               await refresh()
             } catch (e) {
               setStatus(String(e.message || e), true)
@@ -503,12 +711,15 @@
       }
 
       async function refresh() {
-        ;[allFolders, allFiles] = await Promise.all([
+        ;[allFolders, allFiles, trashFolders, trashFiles] = await Promise.all([
           listFolders(),
           listFiles({ includeHidden: true }),
+          listFolders({ trash: true }),
+          listFiles({ includeHidden: true, trash: true }),
         ])
-        pathMap = folderPathMap(allFolders)
-        if (typeof selected === 'string' && selected !== 'all' && selected !== 'unfiled') {
+        // Paths for trash items may reference deleted parents — include them.
+        pathMap = folderPathMap([...allFolders, ...trashFolders])
+        if (typeof selected === 'string' && selected !== 'all' && selected !== 'unfiled' && selected !== 'trash') {
           if (!allFolders.some((f) => f.id === selected)) selected = 'all'
         }
         render()
@@ -560,6 +771,7 @@
         refresh().catch((e) => setStatus(String(e.message || e), true))
       })
       els.newFolderBtn.addEventListener('click', () => {
+        if (isTrashView()) return
         const folder = selectedFolder()
         promptNewFolder(folder?.id || null)
       })
@@ -585,18 +797,20 @@
       els.deleteFolderBtn.addEventListener('click', async () => {
         const folder = selectedFolder()
         if (!folder) return
-        if (!confirm(`删除目录「${folder.name}」？其中的文件会移到上一级。`)) return
+        if (
+          !confirm(
+            `将目录「${folder.name}」及其下级目录、文件移入回收站？`,
+          )
+        ) {
+          return
+        }
         try {
           await deleteFolder(folder.id)
-          selected = folder.parentId || 'all'
-          setStatus('目录已删除')
+          selected = 'trash'
+          setStatus('已移入回收站')
           await refresh()
         } catch (e) {
-          const msg =
-            e.message === 'folder_has_children'
-              ? '请先删除或移走子目录'
-              : String(e.message || e)
-          setStatus(msg, true)
+          setStatus(String(e.message || e), true)
         }
       })
       els.sideSearch.addEventListener('input', () => onSearchInput('side'))

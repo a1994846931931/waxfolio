@@ -4,15 +4,23 @@ import {
   addFolder,
   getFolder,
   listFolders,
-  removeFolder,
+  restoreFolder,
   sanitizeDisplayName,
+  softDeleteFolder,
   updateFolder,
 } from '../storage/catalog.js'
+import { purgeStoredFolder } from '../storage/blobStore.js'
 
 export const foldersRouter = Router()
 
-foldersRouter.get('/', (_req, res) => {
-  res.json({ folders: listFolders() })
+foldersRouter.get('/', (req, res) => {
+  const trash =
+    req.query.trash === '1' || req.query.trash === 'true'
+      ? true
+      : req.query.trash === 'all'
+        ? ('all' as const)
+        : false
+  res.json({ folders: listFolders({ trash }) })
 })
 
 foldersRouter.get('/:id', (req, res) => {
@@ -67,6 +75,7 @@ foldersRouter.post('/', (req, res) => {
       sort,
       createdAt: now,
       updatedAt: now,
+      deletedAt: null,
     })
     res.status(201).json({ folder })
   } catch (err) {
@@ -75,8 +84,26 @@ foldersRouter.post('/', (req, res) => {
       res.status(400).json({ error: 'parent_not_found' })
       return
     }
+    if (code === 'FOLDER_IN_TRASH') {
+      res.status(409).json({ error: 'folder_in_trash' })
+      return
+    }
     console.error('[folders/create]', err)
     res.status(500).json({ error: 'create_failed' })
+  }
+})
+
+foldersRouter.post('/:id/restore', (req, res) => {
+  try {
+    const folder = restoreFolder(req.params.id)
+    if (!folder) {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    res.json({ folder })
+  } catch (err) {
+    console.error('[folders/restore]', err)
+    res.status(500).json({ error: 'restore_failed' })
   }
 })
 
@@ -140,23 +167,40 @@ foldersRouter.patch('/:id', (req, res) => {
       res.status(400).json({ error: 'invalid_sort' })
       return
     }
+    if (code === 'FOLDER_IN_TRASH') {
+      res.status(409).json({ error: 'folder_in_trash' })
+      return
+    }
     console.error('[folders/patch]', err)
     res.status(500).json({ error: 'patch_failed' })
   }
 })
 
 foldersRouter.delete('/:id', (req, res) => {
+  const purge = req.query.purge === '1' || req.query.purge === 'true'
   try {
-    const ok = removeFolder(req.params.id)
-    if (!ok) {
-      res.status(404).json({ error: 'not_found' })
-      return
+    if (purge) {
+      const ok = purgeStoredFolder(req.params.id)
+      if (!ok) {
+        res.status(404).json({ error: 'not_found' })
+        return
+      }
+    } else {
+      const folder = softDeleteFolder(req.params.id)
+      if (!folder) {
+        res.status(404).json({ error: 'not_found' })
+        return
+      }
     }
     res.status(204).end()
   } catch (err) {
     const code = (err as { code?: string }).code
-    if (code === 'FOLDER_HAS_CHILDREN') {
-      res.status(409).json({ error: 'folder_has_children' })
+    if (code === 'NOT_IN_TRASH') {
+      res.status(409).json({ error: 'not_in_trash' })
+      return
+    }
+    if (code === 'FOLDER_NOT_EMPTY') {
+      res.status(409).json({ error: 'folder_not_empty' })
       return
     }
     console.error('[folders/delete]', err)

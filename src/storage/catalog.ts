@@ -10,6 +10,8 @@ export type FolderRecord = {
   sort: number
   createdAt: string
   updatedAt: string
+  /** ISO timestamp when moved to trash; null = active */
+  deletedAt: string | null
 }
 
 export type FileRecord = {
@@ -24,6 +26,8 @@ export type FileRecord = {
   visible: boolean
   /** null = unfiled (root) */
   folderId: string | null
+  /** ISO timestamp when moved to trash; null = active */
+  deletedAt: string | null
 }
 
 export type FilePatch = {
@@ -46,6 +50,16 @@ export type ListFilesOptions = {
   q?: string
   /** Exact folder filter. Use null for unfiled only. Omit for all. */
   folderId?: string | null
+  /**
+   * `false` (default): active only.
+   * `true`: trash only.
+   * `'all'`: both.
+   */
+  trash?: boolean | 'all'
+}
+
+export type ListFoldersOptions = {
+  trash?: boolean | 'all'
 }
 
 type CatalogDoc = {
@@ -54,16 +68,22 @@ type CatalogDoc = {
   files: FileRecord[]
 }
 
-type RawFile = Omit<FileRecord, 'updatedAt' | 'visible' | 'folderId'> & {
+type RawFile = Omit<FileRecord, 'updatedAt' | 'visible' | 'folderId' | 'deletedAt'> & {
   updatedAt?: string
   visible?: boolean
   folderId?: string | null
+  deletedAt?: string | null
 }
 
-type RawFolder = Omit<FolderRecord, 'updatedAt' | 'parentId' | 'sort'> & {
+type RawFolder = Omit<FolderRecord, 'updatedAt' | 'parentId' | 'sort' | 'deletedAt'> & {
   updatedAt?: string
   parentId?: string | null
   sort?: number
+  deletedAt?: string | null
+}
+
+function isTrashed(row: { deletedAt: string | null }): boolean {
+  return Boolean(row.deletedAt)
 }
 
 function normalizeFile(raw: RawFile): FileRecord {
@@ -77,6 +97,7 @@ function normalizeFile(raw: RawFile): FileRecord {
     updatedAt: raw.updatedAt || raw.createdAt,
     visible: raw.visible !== false,
     folderId: raw.folderId ?? null,
+    deletedAt: raw.deletedAt || null,
   }
 }
 
@@ -88,6 +109,7 @@ function normalizeFolder(raw: RawFolder): FolderRecord {
     sort: typeof raw.sort === 'number' ? raw.sort : 0,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt || raw.createdAt,
+    deletedAt: raw.deletedAt || null,
   }
 }
 
@@ -132,12 +154,18 @@ function readDoc(): CatalogDoc {
         f.originalName !== src.originalName ||
         src.visible === undefined ||
         !src.updatedAt ||
-        src.folderId === undefined
+        src.folderId === undefined ||
+        src.deletedAt === undefined
       )
     }) ||
     doc.folders.some((f, i) => {
       const src = folders[i]
-      return !src.updatedAt || src.parentId === undefined || src.sort === undefined
+      return (
+        !src.updatedAt ||
+        src.parentId === undefined ||
+        src.sort === undefined ||
+        src.deletedAt === undefined
+      )
     })
 
   if (dirty) writeDoc(doc)
@@ -160,10 +188,47 @@ function withDoc<T>(fn: (doc: CatalogDoc) => T): T {
   return fn(doc)
 }
 
-export function listFolders(): FolderRecord[] {
-  return withDoc((doc) =>
-    [...doc.folders].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'zh')),
-  )
+function matchTrash<T extends { deletedAt: string | null }>(
+  rows: T[],
+  trash: boolean | 'all' | undefined,
+): T[] {
+  if (trash === 'all') return rows
+  if (trash === true) return rows.filter(isTrashed)
+  return rows.filter((r) => !isTrashed(r))
+}
+
+/** Collect folder id + all descendant folder ids (any trash state). */
+function collectSubtreeIds(folders: FolderRecord[], rootId: string): Set<string> {
+  const ids = new Set<string>([rootId])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const f of folders) {
+      if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) {
+        ids.add(f.id)
+        grew = true
+      }
+    }
+  }
+  return ids
+}
+
+function requireActiveFolder(doc: CatalogDoc, folderId: string | null | undefined): void {
+  if (!folderId) return
+  const folder = doc.folders.find((f) => f.id === folderId)
+  if (!folder) {
+    throw Object.assign(new Error('folder not found'), { code: 'FOLDER_NOT_FOUND' })
+  }
+  if (isTrashed(folder)) {
+    throw Object.assign(new Error('folder in trash'), { code: 'FOLDER_IN_TRASH' })
+  }
+}
+
+export function listFolders(opts: ListFoldersOptions = {}): FolderRecord[] {
+  return withDoc((doc) => {
+    const rows = matchTrash(doc.folders, opts.trash)
+    return [...rows].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'zh'))
+  })
 }
 
 export function getFolder(id: string): FolderRecord | undefined {
@@ -180,8 +245,11 @@ export function addFolder(record: FolderRecord): FolderRecord {
       if (!parent) {
         throw Object.assign(new Error('parent not found'), { code: 'PARENT_NOT_FOUND' })
       }
+      if (isTrashed(parent)) {
+        throw Object.assign(new Error('parent in trash'), { code: 'FOLDER_IN_TRASH' })
+      }
     }
-    const next = normalizeFolder(record)
+    const next = normalizeFolder({ ...record, deletedAt: record.deletedAt ?? null })
     doc.folders.push(next)
     writeDoc(doc)
     return next
@@ -193,6 +261,9 @@ export function updateFolder(id: string, patch: FolderPatch): FolderRecord | und
     const idx = doc.folders.findIndex((f) => f.id === id)
     if (idx < 0) return undefined
     const current = doc.folders[idx]
+    if (isTrashed(current)) {
+      throw Object.assign(new Error('folder in trash'), { code: 'FOLDER_IN_TRASH' })
+    }
     const next: FolderRecord = {
       ...current,
       updatedAt: new Date().toISOString(),
@@ -219,6 +290,9 @@ export function updateFolder(id: string, patch: FolderPatch): FolderRecord | und
         const parent = doc.folders.find((f) => f.id === patch.parentId)
         if (!parent) {
           throw Object.assign(new Error('parent not found'), { code: 'PARENT_NOT_FOUND' })
+        }
+        if (isTrashed(parent)) {
+          throw Object.assign(new Error('parent in trash'), { code: 'FOLDER_IN_TRASH' })
         }
         if (isDescendant(doc.folders, id, patch.parentId)) {
           throw Object.assign(new Error('cycle'), { code: 'INVALID_PARENT' })
@@ -252,32 +326,112 @@ function isDescendant(
 }
 
 /**
- * Delete folder. Child folders are rejected.
- * Files inside are moved to the deleted folder's parent (or unfiled).
+ * Soft-delete a folder and cascade to descendant folders + files inside the subtree.
  */
-export function removeFolder(id: string): boolean {
+export function softDeleteFolder(id: string): FolderRecord | undefined {
   return withDoc((doc) => {
     const folder = doc.folders.find((f) => f.id === id)
-    if (!folder) return false
-    if (doc.folders.some((f) => f.parentId === id)) {
-      throw Object.assign(new Error('folder not empty'), { code: 'FOLDER_HAS_CHILDREN' })
-    }
-    const dest = folder.parentId
-    for (const file of doc.files) {
-      if (file.folderId === id) {
-        file.folderId = dest
-        file.updatedAt = new Date().toISOString()
+    if (!folder) return undefined
+    if (isTrashed(folder)) return folder
+
+    const now = new Date().toISOString()
+    const subtree = collectSubtreeIds(doc.folders, id)
+    for (const f of doc.folders) {
+      if (subtree.has(f.id) && !isTrashed(f)) {
+        f.deletedAt = now
+        f.updatedAt = now
       }
     }
-    doc.folders = doc.folders.filter((f) => f.id !== id)
+    for (const file of doc.files) {
+      if (file.folderId && subtree.has(file.folderId) && !isTrashed(file)) {
+        file.deletedAt = now
+        file.updatedAt = now
+      }
+    }
     writeDoc(doc)
-    return true
+    return doc.folders.find((f) => f.id === id)
   })
+}
+
+/**
+ * Restore a folder and cascade-restore trashed descendants + files still under the subtree.
+ * If the parent is still trashed, reparent to root.
+ */
+export function restoreFolder(id: string): FolderRecord | undefined {
+  return withDoc((doc) => {
+    const folder = doc.folders.find((f) => f.id === id)
+    if (!folder) return undefined
+    if (!isTrashed(folder)) return folder
+
+    const now = new Date().toISOString()
+    const subtree = collectSubtreeIds(doc.folders, id)
+
+    if (folder.parentId) {
+      const parent = doc.folders.find((f) => f.id === folder.parentId)
+      if (!parent || isTrashed(parent)) folder.parentId = null
+    }
+
+    for (const f of doc.folders) {
+      if (subtree.has(f.id) && isTrashed(f)) {
+        f.deletedAt = null
+        f.updatedAt = now
+      }
+    }
+    for (const file of doc.files) {
+      if (file.folderId && subtree.has(file.folderId) && isTrashed(file)) {
+        file.deletedAt = null
+        file.updatedAt = now
+      }
+    }
+    writeDoc(doc)
+    return doc.folders.find((f) => f.id === id)
+  })
+}
+
+/**
+ * Permanently remove a trashed folder and its trashed subtree (folders + files).
+ * Returns purged file ids so callers can remove blobs.
+ */
+export function purgeFolder(id: string): { ok: boolean; purgedFileIds: string[] } {
+  return withDoc((doc) => {
+    const folder = doc.folders.find((f) => f.id === id)
+    if (!folder) return { ok: false, purgedFileIds: [] }
+    if (!isTrashed(folder)) {
+      throw Object.assign(new Error('not in trash'), { code: 'NOT_IN_TRASH' })
+    }
+
+    const subtree = collectSubtreeIds(doc.folders, id)
+    const purgedFileIds: string[] = []
+    for (const file of doc.files) {
+      if (file.folderId && subtree.has(file.folderId)) {
+        if (!isTrashed(file)) {
+          throw Object.assign(new Error('active file in subtree'), { code: 'FOLDER_NOT_EMPTY' })
+        }
+        purgedFileIds.push(file.id)
+      }
+    }
+    for (const fid of subtree) {
+      const child = doc.folders.find((f) => f.id === fid)
+      if (child && !isTrashed(child)) {
+        throw Object.assign(new Error('active folder in subtree'), { code: 'FOLDER_NOT_EMPTY' })
+      }
+    }
+
+    doc.files = doc.files.filter((f) => !purgedFileIds.includes(f.id))
+    doc.folders = doc.folders.filter((f) => !subtree.has(f.id))
+    writeDoc(doc)
+    return { ok: true, purgedFileIds }
+  })
+}
+
+/** @deprecated use softDeleteFolder — kept name for older call sites during migration */
+export function removeFolder(id: string): boolean {
+  return Boolean(softDeleteFolder(id))
 }
 
 export function listFiles(opts: ListFilesOptions = {}): FileRecord[] {
   return withDoc((doc) => {
-    let rows = [...doc.files]
+    let rows = matchTrash(doc.files, opts.trash)
     if (!opts.includeHidden) {
       rows = rows.filter((r) => r.visible)
     }
@@ -301,10 +455,8 @@ export function addFile(record: FileRecord): void {
     if (doc.files.some((r) => r.id === record.id)) {
       throw new Error('duplicate file id')
     }
-    const next = normalizeFile(record)
-    if (next.folderId && !doc.folders.some((f) => f.id === next.folderId)) {
-      throw Object.assign(new Error('folder not found'), { code: 'FOLDER_NOT_FOUND' })
-    }
+    const next = normalizeFile({ ...record, deletedAt: record.deletedAt ?? null })
+    requireActiveFolder(doc, next.folderId)
     doc.files.push(next)
     writeDoc(doc)
   })
@@ -316,6 +468,9 @@ export function updateFile(id: string, patch: FilePatch): FileRecord | undefined
     if (idx < 0) return undefined
 
     const current = doc.files[idx]
+    if (isTrashed(current)) {
+      throw Object.assign(new Error('file in trash'), { code: 'FILE_IN_TRASH' })
+    }
     const next: FileRecord = {
       ...current,
       updatedAt: new Date().toISOString(),
@@ -332,9 +487,7 @@ export function updateFile(id: string, patch: FilePatch): FileRecord | undefined
       next.visible = Boolean(patch.visible)
     }
     if (patch.folderId !== undefined) {
-      if (patch.folderId !== null && !doc.folders.some((f) => f.id === patch.folderId)) {
-        throw Object.assign(new Error('folder not found'), { code: 'FOLDER_NOT_FOUND' })
-      }
+      requireActiveFolder(doc, patch.folderId)
       next.folderId = patch.folderId
     }
 
@@ -344,14 +497,62 @@ export function updateFile(id: string, patch: FilePatch): FileRecord | undefined
   })
 }
 
-export function removeFile(id: string): boolean {
+export function softDeleteFile(id: string): FileRecord | undefined {
   return withDoc((doc) => {
-    const next = doc.files.filter((r) => r.id !== id)
-    if (next.length === doc.files.length) return false
-    doc.files = next
+    const idx = doc.files.findIndex((r) => r.id === id)
+    if (idx < 0) return undefined
+    const current = doc.files[idx]
+    if (isTrashed(current)) return current
+    const now = new Date().toISOString()
+    const next: FileRecord = { ...current, deletedAt: now, updatedAt: now }
+    doc.files[idx] = next
+    writeDoc(doc)
+    return next
+  })
+}
+
+export function restoreFile(id: string): FileRecord | undefined {
+  return withDoc((doc) => {
+    const idx = doc.files.findIndex((r) => r.id === id)
+    if (idx < 0) return undefined
+    const current = doc.files[idx]
+    if (!isTrashed(current)) return current
+
+    const now = new Date().toISOString()
+    let folderId = current.folderId
+    if (folderId) {
+      const folder = doc.folders.find((f) => f.id === folderId)
+      if (!folder || isTrashed(folder)) folderId = null
+    }
+    const next: FileRecord = {
+      ...current,
+      folderId,
+      deletedAt: null,
+      updatedAt: now,
+    }
+    doc.files[idx] = next
+    writeDoc(doc)
+    return next
+  })
+}
+
+/** Hard-remove a trashed file from the catalog. */
+export function purgeFile(id: string): boolean {
+  return withDoc((doc) => {
+    const file = doc.files.find((r) => r.id === id)
+    if (!file) return false
+    if (!isTrashed(file)) {
+      throw Object.assign(new Error('not in trash'), { code: 'NOT_IN_TRASH' })
+    }
+    doc.files = doc.files.filter((r) => r.id !== id)
     writeDoc(doc)
     return true
   })
+}
+
+/** @deprecated use softDeleteFile / purgeFile */
+export function removeFile(id: string): boolean {
+  return Boolean(softDeleteFile(id))
 }
 
 /** Keep basename-like display names; strip path separators and control chars. */

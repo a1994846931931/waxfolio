@@ -6,7 +6,10 @@ import {
   addFile,
   getFile,
   listFiles,
-  removeFile,
+  purgeFile,
+  purgeFolder,
+  restoreFile,
+  softDeleteFile,
   updateFile,
   type FilePatch,
   type FileRecord,
@@ -50,6 +53,7 @@ export function storePdf(params: {
     updatedAt: now,
     visible: true,
     folderId: params.folderId ?? null,
+    deletedAt: null,
   }
   try {
     addFile(record)
@@ -66,7 +70,7 @@ export function patchStoredFile(id: string, patch: FilePatch): FileRecord | unde
 
 export function readDecrypted(id: string): { record: FileRecord; data: Buffer } {
   const record = getFile(id)
-  if (!record) {
+  if (!record || record.deletedAt) {
     throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' })
   }
   const encrypted = fs.readFileSync(blobPath(id))
@@ -78,8 +82,27 @@ export function readDecrypted(id: string): { record: FileRecord; data: Buffer } 
   return { record, data }
 }
 
-export function deleteStored(id: string): boolean {
-  const ok = removeFile(id)
-  fs.rmSync(blobPath(id), { force: true })
+export function softDeleteStored(id: string): FileRecord | undefined {
+  return softDeleteFile(id)
+}
+
+export function restoreStored(id: string): FileRecord | undefined {
+  return restoreFile(id)
+}
+
+/** Permanently remove catalog row + blob. File must already be in trash. */
+export function purgeStored(id: string): boolean {
+  const ok = purgeFile(id)
+  if (ok) fs.rmSync(blobPath(id), { force: true })
   return ok
+}
+
+/** Cascade-purge a trashed folder subtree and remove related blobs. */
+export function purgeStoredFolder(id: string): boolean {
+  const { ok, purgedFileIds } = purgeFolder(id)
+  if (!ok) return false
+  for (const fid of purgedFileIds) {
+    fs.rmSync(blobPath(fid), { force: true })
+  }
+  return true
 }

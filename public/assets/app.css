@@ -173,6 +173,12 @@ a {
   margin: 0;
 }
 
+.tree-trash {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
 .tree-row {
   display: flex;
   align-items: center;
