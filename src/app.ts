@@ -22,7 +22,8 @@ export function createApp() {
 
   const base = express.Router()
 
-  base.use(express.json({ limit: '400kb' }))
+  // Logo upload still arrives once as a small PNG data URL in PATCH; not stored in JSON.
+  base.use(express.json({ limit: '256kb' }))
 
   base.get('/health', (_req, res) => {
     res.json({ ok: true })
@@ -33,7 +34,7 @@ export function createApp() {
     res.json({
       watermarkLabel: effective.watermarkLabel,
       title: settings.brand.title,
-      logoDataUrl: settings.brand.logoDataUrl,
+      logoUrl: settings.brand.logoUrl,
       settings,
       effective,
     })

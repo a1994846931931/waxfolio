@@ -132,6 +132,7 @@
         loadImageFromFile,
         mountSystemMenu,
         patchSettings,
+        resolveLogoSrc,
       } from './assets/app.js'
 
       const SECTION_TITLES = {
@@ -192,9 +193,10 @@
         setSettingsStatus('')
       }
 
-      function showLogoPreview(dataUrl) {
-        if (dataUrl) {
-          els.logoPreview.src = dataUrl
+      function showLogoPreview(logo) {
+        const src = resolveLogoSrc(logo)
+        if (src) {
+          els.logoPreview.src = src
           els.logoPreview.classList.remove('is-empty')
           els.logoPreview.alt = 'Logo'
         } else {
@@ -212,7 +214,7 @@
         pendingLogo = null
         logoCleared = false
         els.logoFile.value = ''
-        showLogoPreview(settings.brand?.logoDataUrl || '')
+        showLogoPreview(settings.brand?.logoUrl || '')
         applyBrand(settings, '设置')
         setSettingsStatus('')
       }
@@ -340,7 +342,7 @@
             pendingLogo = null
             logoCleared = false
             els.logoFile.value = ''
-            showLogoPreview(settings.brand?.logoDataUrl || '')
+            showLogoPreview(settings.brand?.logoUrl || '')
             els.settingTitle.value = settings.brand?.title || ''
             applyBrand(settings, '设置')
           } else if (activeSection === 'reader') {

@@ -30,6 +30,9 @@ export const config = {
   publicPathPrefix: normalizePrefix(process.env.PUBLIC_PATH_PREFIX),
   dataDir,
   blobsDir: path.join(dataDir, 'blobs'),
+  brandDir: path.join(dataDir, 'brand'),
+  /** Custom topbar logo (PNG); absence means no custom logo. */
+  logoPath: path.join(dataDir, 'brand', 'logo.png'),
   catalogPath: path.join(dataDir, 'catalog.json'),
   settingsPath: path.join(dataDir, 'settings.json'),
   fileEncryptionKey: requireHexKey(process.env.FILE_ENCRYPTION_KEY),
@@ -40,6 +43,7 @@ export const config = {
 
 export function ensureDataDirs(): void {
   fs.mkdirSync(config.blobsDir, { recursive: true })
+  fs.mkdirSync(config.brandDir, { recursive: true })
   if (!fs.existsSync(config.catalogPath)) {
     fs.writeFileSync(
       config.catalogPath,
@@ -53,7 +57,7 @@ export function ensureDataDirs(): void {
       `${JSON.stringify(
         {
           version: 1,
-          brand: { title: 'secret-file-browser', logoDataUrl: '' },
+          brand: { title: 'secret-file-browser' },
           reader: { watermarkLabel: '' },
         },
         null,

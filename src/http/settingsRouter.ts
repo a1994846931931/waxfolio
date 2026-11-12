@@ -1,10 +1,30 @@
 import { Router } from 'express'
-import { getSettingsResponse, patchSettings, type SettingsPatch } from '../storage/settingsStore.js'
+import { config } from '../config.js'
+import {
+  getSettingsResponse,
+  logoFileExists,
+  patchSettings,
+  type SettingsPatch,
+} from '../storage/settingsStore.js'
 
 export const settingsRouter = Router()
 
 settingsRouter.get('/', (_req, res) => {
   res.json(getSettingsResponse())
+})
+
+settingsRouter.get('/logo', (_req, res) => {
+  if (!logoFileExists()) {
+    res.status(404).json({ error: 'logo_not_found' })
+    return
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400, immutable')
+  res.type('png')
+  res.sendFile(config.logoPath, (err) => {
+    if (err && !res.headersSent) {
+      res.status(404).json({ error: 'logo_not_found' })
+    }
+  })
 })
 
 settingsRouter.patch('/', (req, res) => {

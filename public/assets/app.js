@@ -274,8 +274,15 @@ export function contentUrl(id) {
 export async function fetchPublicConfig() {
   const p = publicPrefix()
   const res = await fetch(`${p}/api/config`)
-  if (!res.ok) return { watermarkLabel: '内部预览', title: 'secret-file-browser', logoDataUrl: '' }
+  if (!res.ok) return { watermarkLabel: '内部预览', title: 'secret-file-browser', logoUrl: '' }
   return res.json()
+}
+
+/** Resolve brand logo src (API path, absolute URL, or data: preview). */
+export function resolveLogoSrc(logo) {
+  if (!logo || typeof logo !== 'string') return ''
+  if (logo.startsWith('data:') || /^https?:\/\//i.test(logo)) return logo
+  return href(logo)
 }
 
 export async function fetchSettings() {
@@ -361,13 +368,13 @@ export function exportLogoDataUrl(cropper, size = LOGO_EXPORT_SIZE) {
 
 /**
  * Apply brand title / logo to the topbar and document title.
- * @param {{ brand?: { title?: string, logoDataUrl?: string } } | { title?: string, logoDataUrl?: string }} settingsOrCfg
+ * @param {{ brand?: { title?: string, logoUrl?: string } } | { title?: string, logoUrl?: string }} settingsOrCfg
  * @param {'阅读'|'管理'|string} [pageLabel]
  */
 export function applyBrand(settingsOrCfg, pageLabel) {
   const brand = settingsOrCfg?.brand || settingsOrCfg || {}
   const title = (brand.title || settingsOrCfg?.title || 'secret-file-browser').trim() || 'secret-file-browser'
-  const logo = brand.logoDataUrl || settingsOrCfg?.logoDataUrl || ''
+  const logo = resolveLogoSrc(brand.logoUrl || settingsOrCfg?.logoUrl || '')
 
   const brandEl = document.querySelector('.brand')
   if (brandEl) {
