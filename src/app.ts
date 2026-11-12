@@ -2,7 +2,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import multer from 'multer'
+import { attachUser, enforceLogin } from './auth/middleware.js'
+import { resolveAuthMode } from './auth/authService.js'
 import { config } from './config.js'
+import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
 import { settingsRouter } from './http/settingsRouter.js'
@@ -24,10 +27,13 @@ export function createApp() {
 
   // Logo upload still arrives once as a small PNG data URL in PATCH; not stored in JSON.
   base.use(express.json({ limit: '256kb' }))
+  base.use(attachUser)
 
   base.get('/health', (_req, res) => {
     res.json({ ok: true })
   })
+
+  base.use('/api/auth', authRouter)
 
   base.get('/api/config', (_req, res) => {
     const { settings, effective } = getSettingsResponse()
@@ -37,8 +43,15 @@ export function createApp() {
       logoUrl: settings.brand.logoUrl,
       settings,
       effective,
+      authMode: resolveAuthMode(),
     })
   })
+
+  base.get(['/login', '/login.html'], (_req, res) => {
+    res.sendFile(path.join(publicDir, 'login.html'))
+  })
+
+  base.use(enforceLogin)
 
   base.use('/api/settings', settingsRouter)
   base.use('/api/folders', foldersRouter)

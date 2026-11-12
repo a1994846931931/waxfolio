@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>登录 · secret-file-browser</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <div class="brand login-brand"><span class="brand-text">secret-file-browser</span></div>
+      <h1>登录</h1>
+      <p class="login-lead" id="loginLead">正在检查登录方式…</p>
+      <p class="login-error" id="loginError" hidden></p>
+      <div class="login-actions" id="loginActions"></div>
+      <p class="login-foot" id="loginFoot" hidden><a id="backHome" href="./">返回首页</a></p>
+    </main>
+    <script type="module">
+      import {
+        applyBrand,
+        authApiUrl,
+        fetchPublicConfig,
+        href,
+        publicPrefix,
+      } from './assets/app.js'
+
+      const params = new URLSearchParams(location.search)
+      const redirect = params.get('redirect') || href('/')
+      const authError = params.get('auth_error') || ''
+
+      const lead = document.getElementById('loginLead')
+      const errEl = document.getElementById('loginError')
+      const actions = document.getElementById('loginActions')
+      document.getElementById('backHome').href = href('/')
+
+      const ERROR_MSG = {
+        missing_token: '登录未完成，请重试',
+        AUTH_TOKEN_INVALID: '登录凭证无效或已过期',
+        AUTH_BRIDGE_NOT_CONFIGURED: '外部登录未配置',
+        return_to_denied: '回跳地址未授权',
+        login_failed: '登录失败，请重试',
+      }
+
+      if (authError) {
+        errEl.hidden = false
+        errEl.textContent = ERROR_MSG[authError] || `登录失败（${authError}）`
+      }
+
+      fetchPublicConfig()
+        .then((cfg) => applyBrand(cfg.settings || cfg, '登录'))
+        .catch(() => {})
+
+      async function loadStatus() {
+        const res = await fetch(authApiUrl('/status'), { credentials: 'same-origin' })
+        const data = await res.json().catch(() => ({}))
+        const foot = document.getElementById('loginFoot')
+        if (data.mode === 'open') {
+          lead.textContent = '当前为开放访问，无需登录。'
+          actions.innerHTML = `<a class="btn btn-primary" href="${redirect}">进入系统</a>`
+          if (foot) foot.hidden = false
+          return
+        }
+        if (data.authenticated) {
+          location.replace(redirect)
+          return
+        }
+        // SSO: no "back home" — unauthenticated home just returns here.
+        if (foot) foot.hidden = true
+        lead.textContent = '请使用组织统一登录进入。'
+        const bits = []
+        if (data.bridgeConfigured) {
+          bits.push(
+            `<button type="button" class="btn btn-primary" id="ssoBtn">统一登录</button>`,
+          )
+        } else {
+          lead.textContent = '外部登录尚未配置。请联系管理员，或在开发环境使用测试登录。'
+        }
+        if (data.devLoginEnabled) {
+          bits.push(
+            `<button type="button" class="btn btn-ghost" id="devBtn">测试登录（管理员）</button>`,
+          )
+        }
+        actions.innerHTML = bits.join('') || '<p class="login-muted">暂无可用的登录方式</p>'
+
+        document.getElementById('ssoBtn')?.addEventListener('click', async () => {
+          const r = await fetch(
+            authApiUrl(`/login-url?redirect=${encodeURIComponent(redirect)}`),
+            { credentials: 'same-origin' },
+          )
+          const body = await r.json().catch(() => ({}))
+          if (!r.ok || !body.loginUrl) {
+            errEl.hidden = false
+            errEl.textContent = ERROR_MSG[body.error] || '无法获取登录地址'
+            return
+          }
+          location.href = body.loginUrl
+        })
+
+        document.getElementById('devBtn')?.addEventListener('click', async () => {
+          const r = await fetch(authApiUrl('/dev-login'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: 'admin' }),
+          })
+          const body = await r.json().catch(() => ({}))
+          if (!r.ok) {
+            errEl.hidden = false
+            errEl.textContent = body.error || '测试登录失败'
+            return
+          }
+          location.replace(redirect)
+        })
+      }
+
+      loadStatus().catch(() => {
+        lead.textContent = '无法连接服务器'
+      })
+
+      // silence unused in some bundlers
+      void publicPrefix
+    </script>
+  </body>
+</html>

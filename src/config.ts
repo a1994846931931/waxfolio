@@ -24,6 +24,11 @@ function normalizePrefix(raw: string | undefined): string {
 const dataDir = path.resolve(process.env.DATA_DIR || './data')
 const maxUploadMb = Number(process.env.MAX_UPLOAD_MB || '50')
 
+const bridgeBaseUrl = (process.env.WECOM_OAUTH_BASE_URL || '').trim().replace(/\/$/, '')
+const bridgeClientId = (process.env.WECOM_OAUTH_CLIENT_ID || '').trim()
+const bridgeSecret = (process.env.AUTH_BRIDGE_SECRET || '').trim()
+const bridgeConfigured = Boolean(bridgeBaseUrl && bridgeClientId && bridgeSecret)
+
 export const config = {
   port: Number(process.env.PORT || '3080'),
   baseUrl: (process.env.BASE_URL || 'http://localhost:3080').replace(/\/$/, ''),
@@ -39,6 +44,30 @@ export const config = {
   maxUploadBytes: Math.max(1, maxUploadMb) * 1024 * 1024,
   /** Default preview watermark; overridden by settings.reader.watermarkLabel when set. */
   watermarkLabel: (process.env.WATERMARK_LABEL || '内部预览').trim() || '内部预览',
+  auth: {
+    bridgeConfigured,
+    bridgeBaseUrl,
+    clientId: bridgeClientId,
+    bridgeSecret,
+    bridgeIss: (process.env.AUTH_BRIDGE_ISS || 'wecom-oauth').trim() || 'wecom-oauth',
+    bridgeAud: (process.env.AUTH_BRIDGE_AUD || '').trim(),
+    bridgeGoPath: (process.env.WECOM_OAUTH_GO_PATH || '/api/v1/wecom/go').trim() || '/api/v1/wecom/go',
+    sessionSecret: (process.env.AUTH_SESSION_SECRET || '').trim(),
+    sessionTtlMs: Math.max(
+      60_000,
+      Number(process.env.AUTH_SESSION_TTL_MS || String(4 * 60 * 60 * 1000)),
+    ),
+    sessionTouchIntervalMs: Math.max(
+      30_000,
+      Number(process.env.AUTH_SESSION_TOUCH_INTERVAL_MS || String(5 * 60 * 1000)),
+    ),
+    sessionPersist: process.env.AUTH_SESSION_PERSIST !== '0',
+    usersPath: process.env.AUTH_USERS_FILE
+      ? path.resolve(process.env.AUTH_USERS_FILE)
+      : path.join(dataDir, 'users.json'),
+    sessionsPath: path.join(dataDir, 'sessions.json'),
+    defaultRole: (process.env.AUTH_DEFAULT_ROLE || 'reader').trim() || 'reader',
+  },
 }
 
 export function ensureDataDirs(): void {

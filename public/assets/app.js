@@ -12,6 +12,8 @@ export function publicPrefix() {
     '/admin',
     '/settings.html',
     '/settings',
+    '/login.html',
+    '/login',
   ]
   for (const tail of tails) {
     if (path.endsWith(tail)) return path.slice(0, -tail.length)
@@ -32,6 +34,30 @@ export function foldersApiUrl(suffix = '') {
 export function settingsApiUrl(suffix = '') {
   const p = publicPrefix()
   return `${p}/api/settings${suffix}`
+}
+
+export function authApiUrl(suffix = '') {
+  const p = publicPrefix()
+  const s = suffix.startsWith('/') ? suffix : `/${suffix}`
+  return `${p}/api/auth${s === '/' ? '' : s}`
+}
+
+/**
+ * @returns {Promise<{ mode: string, authenticated: boolean, user?: object|null, bridgeConfigured?: boolean, devLoginEnabled?: boolean }>}
+ */
+export async function fetchAuthStatus() {
+  const res = await fetch(authApiUrl('/status'), { credentials: 'same-origin' })
+  if (!res.ok) throw new Error('auth_status_failed')
+  return res.json()
+}
+
+/** Redirect to login on AUTH_REQUIRED; no-op in open mode. */
+export async function ensureAuthenticated() {
+  const status = await fetchAuthStatus()
+  if (status.mode === 'open' || status.authenticated) return status
+  const redirect = encodeURIComponent(location.pathname + location.search)
+  location.replace(href(`/login?redirect=${redirect}`))
+  return status
 }
 
 export function href(path) {
@@ -470,7 +496,7 @@ export function mountSystemMenu(opts = {}) {
         <div class="about-body">
           <p class="about-title" id="aboutTitle">secret-file-browser</p>
           <p class="about-meta">版本 ${APP_VERSION}</p>
-          <p class="about-desc">小型私有化受控 PDF 浏览。登录与权限稍后接入。</p>
+          <p class="about-desc">小型私有化受控 PDF 浏览。</p>
         </div>
       </form>`
     document.body.appendChild(aboutSheet)
@@ -488,6 +514,40 @@ export function mountSystemMenu(opts = {}) {
   // Soft brand refresh for any page that mounts the menu.
   fetchSettings()
     .then(({ settings }) => applyBrand(settings, opts.pageLabel || ''))
+    .catch(() => {})
+
+  fetchAuthStatus()
+    .then((status) => {
+      const note = document.createElement('div')
+      note.className = 'topbar-auth'
+      if (status.mode === 'open') {
+        note.textContent = '开放访问'
+      } else if (status.user) {
+        note.textContent = status.user.displayName || status.user.id || '已登录'
+        const logoutItem = document.createElement('button')
+        logoutItem.type = 'button'
+        logoutItem.className = 'system-menu-item'
+        logoutItem.setAttribute('role', 'menuitem')
+        logoutItem.dataset.action = 'logout'
+        logoutItem.textContent = '退出登录'
+        panel.appendChild(logoutItem)
+        logoutItem.addEventListener('click', async () => {
+          closeMenu()
+          try {
+            await fetch(authApiUrl('/logout'), {
+              method: 'POST',
+              credentials: 'same-origin',
+            })
+          } catch {
+            /* still leave */
+          }
+          location.replace(href('/login'))
+        })
+      } else {
+        note.innerHTML = `<a href="${href('/login')}">登录</a>`
+      }
+      host.before(note)
+    })
     .catch(() => {})
 }
 

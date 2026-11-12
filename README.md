@@ -2,7 +2,7 @@
 
 小型私有化部署的受控 PDF 浏览：上传后加密存储，解密后在线阅读。
 
-当前阶段：**上传 / 加密 / 存储 / 阅读**。登录与权限尚未接入，请勿暴露到不可信网络。
+当前阶段：**上传 / 加密 / 存储 / 阅读**；默认开放访问便于试用。组织级登录见 `docs/Auth.md`。请勿在不可信公网以开放模式运行。
 
 ## 快速开始
 
@@ -37,4 +37,4 @@ npm run dev
 
 ## 许可
 
-MIT。第三方依赖见 `THIRD_PARTY_NOTICES.md`。产品设计见 `docs/Design.md`，界面规范见 `docs/UI.md`。
+MIT。第三方依赖见 `THIRD_PARTY_NOTICES.md`。产品设计见 `docs/Design.md`，鉴权见 `docs/Auth.md`，界面规范见 `docs/UI.md`。
