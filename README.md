@@ -20,7 +20,7 @@ Open in a browser:
 - Reader: `http://localhost:3080/`
 - Admin: `http://localhost:3080/admin`
 
-(If `PUBLIC_PATH_PREFIX` is set, prepend that prefix to the paths.)
+(Behind a reverse proxy, open the public prefix from `PUBLIC_PATH_PREFIX`; local direct access stays at the paths above.)
 
 ## Preview & watermark
 
@@ -34,7 +34,10 @@ The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then
 | `npm run build` | Compile to `dist/` |
 | `npm start` | Build, then run |
 | `npm run start:prod` | Run existing `dist/` (build on the host first) |
+| `./package.sh` | Build a release tarball (excludes `.env` / `data` / `node_modules`) |
+
+Production layout, reverse-proxy path prefix (`BASE_URL` vs `PUBLIC_PATH_PREFIX`), and optional PM2: `docs/Deploy.md`.
 
 ## License
 
-MIT. Third-party notices: `THIRD_PARTY_NOTICES.md`. Design: `docs/Design.md`. Auth: `docs/Auth.md`. UI: `docs/UI.md`.
+MIT. Third-party notices: `THIRD_PARTY_NOTICES.md`. Design: `docs/Design.md`. Auth: `docs/Auth.md`. UI: `docs/UI.md`. Deploy: `docs/Deploy.md`.

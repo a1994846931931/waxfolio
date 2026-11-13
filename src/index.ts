@@ -13,10 +13,13 @@ if (mode === 'sso' && !config.auth.bridgeConfigured) {
 }
 
 const app = createApp()
-const prefix = config.publicPathPrefix || '/'
+const prefix = config.publicPathPrefix
 
 const server = app.listen(config.port, () => {
-  console.log(`[sfb] listening on http://127.0.0.1:${config.port}${prefix === '/' ? '' : prefix}`)
+  console.log(`[sfb] listening on http://127.0.0.1:${config.port} (app root)`)
+  if (prefix) {
+    console.log(`[sfb] publicPathPrefix=${prefix} (for redirects / absolute URLs; nginx may strip)`)
+  }
   console.log(`[sfb] dataDir=${config.dataDir}`)
   console.log(`[sfb] authMode=${mode}`)
 })

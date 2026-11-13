@@ -1,8 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 
-dotenv.config()
+/** App root: parent of `src/` (dev) or `dist/` (prod). */
+const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// Version dir `.env` first; shared parent `.env` fills missing keys (dotenv does not override).
+dotenv.config({ path: path.join(appRoot, '.env') })
+dotenv.config({ path: path.join(appRoot, '..', '.env') })
 
 function requireHexKey(value: string | undefined): Buffer {
   if (!value || !/^[0-9a-fA-F]{64}$/.test(value)) {
@@ -21,7 +27,38 @@ function normalizePrefix(raw: string | undefined): string {
   return p === '/' ? '' : p
 }
 
-const dataDir = path.resolve(process.env.DATA_DIR || './data')
+/** Versioned deploy dirs look like v63 / V35 / v1.2 — shared state lives one level up. */
+function isVersionedDeployDirName(name: string): boolean {
+  return /^[vV]\d+/.test(name)
+}
+
+function resolveDataDir(): string {
+  if (process.env.DATA_DIR) {
+    return path.resolve(process.env.DATA_DIR)
+  }
+  if (isVersionedDeployDirName(path.basename(appRoot))) {
+    return path.resolve(appRoot, '..', 'data')
+  }
+  return path.resolve(appRoot, 'data')
+}
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/$/, '')
+  try {
+    const u = new URL(trimmed)
+    if (u.pathname && u.pathname !== '/') {
+      console.warn(
+        `[waxfolio] BASE_URL should be origin only (no path). Got "${u.pathname}". ` +
+          `Put the path in PUBLIC_PATH_PREFIX to avoid doubled or missing prefixes.`,
+      )
+    }
+  } catch {
+    /* ignore invalid URL; downstream may still work for local trials */
+  }
+  return trimmed
+}
+
+const dataDir = resolveDataDir()
 const maxUploadMb = Number(process.env.MAX_UPLOAD_MB || '50')
 
 const bridgeBaseUrl = (process.env.WECOM_OAUTH_BASE_URL || '').trim().replace(/\/$/, '')
@@ -30,8 +67,9 @@ const bridgeSecret = (process.env.AUTH_BRIDGE_SECRET || '').trim()
 const bridgeConfigured = Boolean(bridgeBaseUrl && bridgeClientId && bridgeSecret)
 
 export const config = {
+  appRoot,
   port: Number(process.env.PORT || '3080'),
-  baseUrl: (process.env.BASE_URL || 'http://localhost:3080').replace(/\/$/, ''),
+  baseUrl: normalizeBaseUrl(process.env.BASE_URL || 'http://localhost:3080'),
   publicPathPrefix: normalizePrefix(process.env.PUBLIC_PATH_PREFIX),
   dataDir,
   blobsDir: path.join(dataDir, 'blobs'),

@@ -72,13 +72,11 @@ export function createApp() {
     res.sendFile(path.join(publicDir, 'settings.html'))
   })
 
+  // Listen at root so a reverse proxy can strip PUBLIC_PATH_PREFIX.
+  // Dual-mount under the prefix for preserve-prefix proxies.
+  app.use(base)
   if (prefix) {
     app.use(prefix, base)
-    app.get('/health', (_req, res) => {
-      res.json({ ok: true, prefix })
-    })
-  } else {
-    app.use(base)
   }
 
   app.use(

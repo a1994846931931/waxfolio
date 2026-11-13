@@ -150,6 +150,10 @@ export function resolveSession(
   return { session, renewed }
 }
 
+function cookiePath(): string {
+  return config.publicPathPrefix || '/'
+}
+
 export function buildSessionCookie(
   token: string,
   opts: { secure: boolean; maxAgeMs?: number } = { secure: false },
@@ -157,7 +161,7 @@ export function buildSessionCookie(
   const maxAge = Math.floor((opts.maxAgeMs ?? config.auth.sessionTtlMs) / 1000)
   const parts = [
     `${SESSION_COOKIE}=${token}`,
-    'Path=/',
+    `Path=${cookiePath()}`,
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${maxAge}`,
@@ -169,7 +173,7 @@ export function buildSessionCookie(
 export function buildClearSessionCookie(opts: { secure: boolean }): string {
   const parts = [
     `${SESSION_COOKIE}=`,
-    'Path=/',
+    `Path=${cookiePath()}`,
     'HttpOnly',
     'SameSite=Lax',
     'Max-Age=0',

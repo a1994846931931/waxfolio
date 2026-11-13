@@ -10,6 +10,7 @@ inner-docs/
 node_modules/
 dist/
 coverage/
+.pack-staging/
 
 # App data & logs (local / server)
 data/
