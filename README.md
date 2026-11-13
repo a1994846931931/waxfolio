@@ -1,40 +1,40 @@
 # waxfolio
 
-**a sealed reader** — 小型私有化部署的受控 PDF 浏览：上传后加密存储，解密后在线阅读。
+**a sealed reader** — small, self-hosted controlled PDF reading: encrypt at rest, decrypt for online preview.
 
-当前阶段：**上传 / 加密 / 存储 / 阅读**；默认开放访问便于试用。组织级登录见 `docs/Auth.md`。请勿在不可信公网以开放模式运行。
+Current scope: **upload / encrypt / store / read**. Open access is the default for local trials. Organizational login: `docs/Auth.md`. Do not expose open mode on untrusted networks.
 
-## 快速开始
+## Quick start
 
 ```bash
 cp .env.example .env
-# 编辑 .env，设置 FILE_ENCRYPTION_KEY（64 位 hex）：
+# Set FILE_ENCRYPTION_KEY (64 hex chars):
 #   openssl rand -hex 32
 
 npm install
 npm run dev
 ```
 
-浏览器打开：
+Open in a browser:
 
-- 阅读：`http://localhost:3080/`
-- 管理：`http://localhost:3080/admin`
+- Reader: `http://localhost:3080/`
+- Admin: `http://localhost:3080/admin`
 
-（若配置了 `PUBLIC_PATH_PREFIX`，在路径前加上该前缀。）
+(If `PUBLIC_PATH_PREFIX` is set, prepend that prefix to the paths.)
 
-## 预览与水印
+## Preview & watermark
 
-阅读页用 **PDF.js**（`pdfjs-dist`）把每一页画到 canvas，再把水印画进同一张图里（右键存图也会带水印）。默认文案见 `.env` 的 `WATERMARK_LABEL`。磁盘上仍是无水印原 PDF；从接口直接拉文件仍可拿到干净副本——要卡住下载需以后做权限与下载管线。
+The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then draws the watermark into the same bitmap (so “Save image” still includes it). Default text comes from `WATERMARK_LABEL` in `.env`. Stored PDFs on disk stay unmarked; fetching via the API can still yield a clean copy — locking down downloads needs auth and a download pipeline later.
 
-## 脚本
+## Scripts
 
-| 命令 | 说明 |
-|------|------|
-| `npm run dev` | 开发热重载（改代码即生效） |
-| `npm run build` | 编译到 `dist/` |
-| `npm start` | 先编译再启动 |
-| `npm run start:prod` | 仅启动已有 `dist/`（部署机先 `build`） |
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Dev server with reload |
+| `npm run build` | Compile to `dist/` |
+| `npm start` | Build, then run |
+| `npm run start:prod` | Run existing `dist/` (build on the host first) |
 
-## 许可
+## License
 
-MIT。第三方依赖见 `THIRD_PARTY_NOTICES.md`。产品设计见 `docs/Design.md`，鉴权见 `docs/Auth.md`，界面规范见 `docs/UI.md`。
+MIT. Third-party notices: `THIRD_PARTY_NOTICES.md`. Design: `docs/Design.md`. Auth: `docs/Auth.md`. UI: `docs/UI.md`.
