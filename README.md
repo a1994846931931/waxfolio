@@ -24,7 +24,7 @@ Open in a browser:
 
 ## Preview & watermark
 
-The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then draws the watermark into the same bitmap (so “Save image” still includes it). Default text comes from `WATERMARK_LABEL` in `.env`. Stored PDFs on disk stay unmarked; fetching via the API can still yield a clean copy — locking down downloads needs auth and a download pipeline later.
+The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then draws the watermark into the same bitmap (so “Save image” still includes it). In SSO mode, logged-in viewers get `displayName · id`; otherwise the site default from settings / `WATERMARK_LABEL` is used. Stored PDFs on disk stay unmarked; fetching via the API can still yield a clean copy — locking down downloads needs a download pipeline later.
 
 ## Scripts
 

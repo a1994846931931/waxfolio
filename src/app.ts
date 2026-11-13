@@ -4,6 +4,7 @@ import express from 'express'
 import multer from 'multer'
 import { attachUser, enforceLogin } from './auth/middleware.js'
 import { resolveAuthMode } from './auth/authService.js'
+import { resolveViewerWatermarkLabel } from './auth/watermarkLabel.js'
 import { config } from './config.js'
 import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
@@ -35,15 +36,19 @@ export function createApp() {
 
   base.use('/api/auth', authRouter)
 
-  base.get('/api/config', (_req, res) => {
+  base.get('/api/config', (req, res) => {
     const { settings, effective } = getSettingsResponse()
+    const authMode = resolveAuthMode()
     res.json({
-      watermarkLabel: effective.watermarkLabel,
+      watermarkLabel: resolveViewerWatermarkLabel(effective.watermarkLabel, {
+        mode: authMode,
+        user: req.user,
+      }),
       title: settings.brand.title,
       logoUrl: settings.brand.logoUrl,
       settings,
       effective,
-      authMode: resolveAuthMode(),
+      authMode,
     })
   })
 
