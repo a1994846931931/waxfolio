@@ -1,8 +1,8 @@
 {
-  "name": "secret-file-browser",
+  "name": "waxfolio",
   "version": "0.1.0",
   "private": true,
-  "description": "Small self-hosted controlled PDF browser",
+  "description": "waxfolio — a sealed reader: self-hosted controlled PDF reading",
   "license": "MIT",
   "type": "module",
   "engines": {

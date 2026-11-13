@@ -16,8 +16,20 @@ import {
   type ListFilesOptions,
 } from './catalog.js'
 
+const BLOB_EXT = '.waxf'
+const LEGACY_BLOB_EXT = '.sfb'
+
 function blobPath(id: string): string {
-  return path.join(config.blobsDir, `${id}.sfb`)
+  return path.join(config.blobsDir, `${id}${BLOB_EXT}`)
+}
+
+/** Prefer `.waxf`; fall back to legacy `.sfb` while local data migrates. */
+function resolveBlobPath(id: string): string {
+  const next = blobPath(id)
+  if (fs.existsSync(next)) return next
+  const legacy = path.join(config.blobsDir, `${id}${LEGACY_BLOB_EXT}`)
+  if (fs.existsSync(legacy)) return legacy
+  return next
 }
 
 export function listStoredFiles(opts?: ListFilesOptions): FileRecord[] {
@@ -73,7 +85,7 @@ export function readDecrypted(id: string): { record: FileRecord; data: Buffer } 
   if (!record || record.deletedAt) {
     throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' })
   }
-  const encrypted = fs.readFileSync(blobPath(id))
+  const encrypted = fs.readFileSync(resolveBlobPath(id))
   const data = decryptBuffer(encrypted, config.fileEncryptionKey)
   const actual = sha256Hex(data)
   if (actual !== record.contentSha256) {
@@ -93,7 +105,10 @@ export function restoreStored(id: string): FileRecord | undefined {
 /** Permanently remove catalog row + blob. File must already be in trash. */
 export function purgeStored(id: string): boolean {
   const ok = purgeFile(id)
-  if (ok) fs.rmSync(blobPath(id), { force: true })
+  if (ok) {
+    fs.rmSync(blobPath(id), { force: true })
+    fs.rmSync(path.join(config.blobsDir, `${id}${LEGACY_BLOB_EXT}`), { force: true })
+  }
   return ok
 }
 
@@ -103,6 +118,7 @@ export function purgeStoredFolder(id: string): boolean {
   if (!ok) return false
   for (const fid of purgedFileIds) {
     fs.rmSync(blobPath(fid), { force: true })
+    fs.rmSync(path.join(config.blobsDir, `${fid}${LEGACY_BLOB_EXT}`), { force: true })
   }
   return true
 }

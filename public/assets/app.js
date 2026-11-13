@@ -1,5 +1,8 @@
 /** Shared helpers for reader + admin pages. */
 
+/** Product identity (About / copyright). Site display name is separate in settings.brand.title. */
+export const PRODUCT_NAME = 'waxfolio'
+export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Shown in About; keep in sync with package.json when bumping. */
 export const APP_VERSION = '0.1.0'
 
@@ -300,7 +303,7 @@ export function contentUrl(id) {
 export async function fetchPublicConfig() {
   const p = publicPrefix()
   const res = await fetch(`${p}/api/config`)
-  if (!res.ok) return { watermarkLabel: '内部预览', title: 'secret-file-browser', logoUrl: '' }
+  if (!res.ok) return { watermarkLabel: '内部预览', title: PRODUCT_NAME, logoUrl: '' }
   return res.json()
 }
 
@@ -399,7 +402,8 @@ export function exportLogoDataUrl(cropper, size = LOGO_EXPORT_SIZE) {
  */
 export function applyBrand(settingsOrCfg, pageLabel) {
   const brand = settingsOrCfg?.brand || settingsOrCfg || {}
-  const title = (brand.title || settingsOrCfg?.title || 'secret-file-browser').trim() || 'secret-file-browser'
+  const title =
+    (brand.title || settingsOrCfg?.title || PRODUCT_NAME).trim() || PRODUCT_NAME
   const logo = resolveLogoSrc(brand.logoUrl || settingsOrCfg?.logoUrl || '')
 
   const brandEl = document.querySelector('.brand')
@@ -494,9 +498,17 @@ export function mountSystemMenu(opts = {}) {
           <button type="submit" class="btn btn-ghost" value="close">关闭</button>
         </header>
         <div class="about-body">
-          <p class="about-title" id="aboutTitle">secret-file-browser</p>
-          <p class="about-meta">版本 ${APP_VERSION}</p>
-          <p class="about-desc">小型私有化受控 PDF 浏览。</p>
+          <div class="about-site" id="aboutSite" hidden>
+            <img class="about-site-logo" id="aboutSiteLogo" alt="" hidden />
+            <p class="about-site-name" id="aboutSiteName"></p>
+          </div>
+          <div class="about-product" id="aboutProduct">
+            <p class="about-title">${PRODUCT_NAME}</p>
+            <p class="about-tagline">${PRODUCT_TAGLINE}</p>
+            <p class="about-meta">${APP_VERSION}</p>
+          </div>
+          <p class="about-copy">© 2026 ${PRODUCT_NAME} contributors</p>
+          <p class="about-license">MIT License</p>
         </div>
       </form>`
     document.body.appendChild(aboutSheet)
@@ -504,10 +516,35 @@ export function mountSystemMenu(opts = {}) {
 
   host.querySelector('[data-action="about"]').addEventListener('click', () => {
     closeMenu()
-    const brandText =
-      document.querySelector('.brand-text')?.textContent?.trim() || 'secret-file-browser'
-    const titleEl = aboutSheet.querySelector('#aboutTitle')
-    if (titleEl) titleEl.textContent = brandText
+    const siteName =
+      document.querySelector('.brand-text')?.textContent?.trim() || ''
+    const siteLogo = document.querySelector('.brand-logo')
+    const logoSrc =
+      siteLogo && !siteLogo.hidden && siteLogo.getAttribute('src')
+        ? siteLogo.getAttribute('src')
+        : ''
+    const siteBlock = aboutSheet.querySelector('#aboutSite')
+    const siteNameEl = aboutSheet.querySelector('#aboutSiteName')
+    const siteLogoEl = aboutSheet.querySelector('#aboutSiteLogo')
+    const productBlock = aboutSheet.querySelector('#aboutProduct')
+    const showSite =
+      Boolean(logoSrc) ||
+      (Boolean(siteName) && siteName.toLowerCase() !== PRODUCT_NAME)
+
+    if (siteBlock && siteNameEl && siteLogoEl) {
+      siteBlock.hidden = !showSite
+      siteNameEl.textContent = showSite ? siteName || PRODUCT_NAME : ''
+      if (logoSrc) {
+        siteLogoEl.src = logoSrc
+        siteLogoEl.hidden = false
+      } else {
+        siteLogoEl.removeAttribute('src')
+        siteLogoEl.hidden = true
+      }
+    }
+    if (productBlock) {
+      productBlock.classList.toggle('is-secondary', showSite)
+    }
     aboutSheet.showModal()
   })
 

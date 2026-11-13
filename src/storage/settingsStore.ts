@@ -50,7 +50,7 @@ const MAX_LOGO_BYTES = 200_000
 export const DEFAULT_SETTINGS: AppSettings = {
   version: 1,
   brand: {
-    title: 'secret-file-browser',
+    title: 'waxfolio',
   },
   reader: {
     watermarkLabel: '',

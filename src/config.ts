@@ -86,7 +86,7 @@ export function ensureDataDirs(): void {
       `${JSON.stringify(
         {
           version: 1,
-          brand: { title: 'secret-file-browser' },
+          brand: { title: 'waxfolio' },
           reader: { watermarkLabel: '' },
         },
         null,
