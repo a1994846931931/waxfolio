@@ -45,6 +45,147 @@ export function authApiUrl(suffix = '') {
   return `${p}/api/auth${s === '/' ? '' : s}`
 }
 
+export function workspacesApiUrl(suffix = '') {
+  const p = publicPrefix()
+  const s = suffix.startsWith('/') ? suffix : `/${suffix}`
+  return `${p}/api/workspaces${s === '/' ? '' : s}`
+}
+
+const WS_STORAGE_KEY = 'waxfolio.workspaceId'
+export const DEFAULT_WORKSPACE_ID = 'default'
+
+/** @returns {string} */
+export function getCurrentWorkspaceId() {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('ws')
+    if (fromUrl) return fromUrl
+    return localStorage.getItem(WS_STORAGE_KEY) || DEFAULT_WORKSPACE_ID
+  } catch {
+    return DEFAULT_WORKSPACE_ID
+  }
+}
+
+/** Persist selection and sync `?ws=` without reloading. */
+export function setCurrentWorkspaceId(id) {
+  const next = String(id || '').trim() || DEFAULT_WORKSPACE_ID
+  try {
+    localStorage.setItem(WS_STORAGE_KEY, next)
+  } catch {
+    /* ignore */
+  }
+  try {
+    const u = new URL(location.href)
+    u.searchParams.set('ws', next)
+    history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`)
+  } catch {
+    /* ignore */
+  }
+  return next
+}
+
+export async function listWorkspaces(opts = {}) {
+  const params = new URLSearchParams()
+  if (opts.includeArchived) params.set('includeArchived', '1')
+  const qs = params.toString()
+  const res = await fetch(workspacesApiUrl(qs ? `?${qs}` : ''))
+  if (!res.ok) throw new Error('workspaces_list_failed')
+  const data = await res.json()
+  return data.workspaces || []
+}
+
+export async function createWorkspace({ name, sort }) {
+  const res = await fetch(workspacesApiUrl(''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, sort }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'workspace_create_failed')
+  return data.workspace
+}
+
+export async function patchWorkspace(id, patch) {
+  const res = await fetch(workspacesApiUrl(`/${id}`), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'workspace_patch_failed')
+  return data.workspace
+}
+
+/**
+ * Topbar workspace switcher (single context).
+ * @param {{ onChange?: (workspaceId: string) => void }} [opts]
+ */
+export function mountWorkspaceSwitcher(opts = {}) {
+  const topbar = document.querySelector('.topbar')
+  if (!topbar) return Promise.resolve(getCurrentWorkspaceId())
+
+  let host = topbar.querySelector('[data-workspace-switcher]')
+  if (!host) {
+    host = document.createElement('div')
+    host.className = 'workspace-switcher'
+    host.dataset.workspaceSwitcher = '1'
+    host.innerHTML = `
+    <label class="workspace-switcher-label">
+      <span class="visually-hidden">工作区</span>
+      <select class="workspace-select" aria-label="工作区"></select>
+    </label>`
+    const nav = topbar.querySelector('.nav')
+    if (nav) nav.after(host)
+    else {
+      const spacer = topbar.querySelector('.topbar-spacer')
+      if (spacer) topbar.insertBefore(host, spacer)
+      else topbar.appendChild(host)
+    }
+  }
+
+  const select = host.querySelector('.workspace-select')
+  if (!select.dataset.bound) {
+    select.dataset.bound = '1'
+    select.addEventListener('change', () => {
+      const id = setCurrentWorkspaceId(select.value)
+      const handler = host._onWorkspaceChange
+      if (typeof handler === 'function') handler(id)
+    })
+  }
+  if (typeof opts.onChange === 'function') host._onWorkspaceChange = opts.onChange
+
+  async function reloadOptions() {
+    let workspaces = []
+    try {
+      workspaces = await listWorkspaces()
+    } catch {
+      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区' }]
+    }
+    if (!workspaces.length) {
+      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区' }]
+    }
+    let current = getCurrentWorkspaceId()
+    if (!workspaces.some((w) => w.id === current)) {
+      current = workspaces[0].id
+      setCurrentWorkspaceId(current)
+    } else {
+      setCurrentWorkspaceId(current)
+    }
+    select.replaceChildren()
+    for (const ws of workspaces) {
+      const opt = document.createElement('option')
+      opt.value = ws.id
+      opt.textContent = ws.name
+      if (ws.id === current) opt.selected = true
+      select.appendChild(opt)
+    }
+    // Hide chrome when only one workspace (still keeps context wired).
+    host.hidden = workspaces.length <= 1
+    return current
+  }
+
+  return reloadOptions()
+}
+
 /**
  * @returns {Promise<{ mode: string, authenticated: boolean, user?: object|null, bridgeConfigured?: boolean, devLoginEnabled?: boolean }>}
  */
@@ -52,6 +193,27 @@ export async function fetchAuthStatus() {
   const res = await fetch(authApiUrl('/status'), { credentials: 'same-origin' })
   if (!res.ok) throw new Error('auth_status_failed')
   return res.json()
+}
+
+/** Dev-only personas when AUTH_DEV_LOGIN=1. */
+export const DEV_LOGIN_ROLES = [
+  { id: 'admin', label: '管理员' },
+  { id: 'doc_admin', label: '文控' },
+  { id: 'reader', label: '读者' },
+  { id: 'auditor', label: '审计' },
+]
+
+/** Switch / create a test session. Requires AUTH_DEV_LOGIN. */
+export async function devLogin(role = 'admin') {
+  const res = await fetch(authApiUrl('/dev-login'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'dev_login_failed')
+  return data
 }
 
 /** Redirect to login on AUTH_REQUIRED; no-op in open mode. */
@@ -76,10 +238,12 @@ export function formatSize(n) {
 }
 
 /**
- * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null, trash?: boolean|'all' }} [opts]
+ * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null, trash?: boolean|'all', workspaceId?: string }} [opts]
  */
 export async function listFiles(opts = {}) {
   const params = new URLSearchParams()
+  const workspaceId = opts.workspaceId || getCurrentWorkspaceId()
+  if (workspaceId) params.set('workspaceId', workspaceId)
   if (opts.includeHidden) params.set('includeHidden', '1')
   if (opts.q) params.set('q', opts.q)
   if (opts.folderId === null) params.set('folderId', 'null')
@@ -93,9 +257,11 @@ export async function listFiles(opts = {}) {
   return data.files || []
 }
 
-/** @param {{ trash?: boolean|'all' }} [opts] */
+/** @param {{ trash?: boolean|'all', workspaceId?: string }} [opts] */
 export async function listFolders(opts = {}) {
   const params = new URLSearchParams()
+  const workspaceId = opts.workspaceId || getCurrentWorkspaceId()
+  if (workspaceId) params.set('workspaceId', workspaceId)
   if (opts.trash === true) params.set('trash', '1')
   else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
@@ -105,11 +271,16 @@ export async function listFolders(opts = {}) {
   return data.folders || []
 }
 
-export async function createFolder({ name, parentId = null, sort = 0 }) {
+export async function createFolder({ name, parentId = null, sort = 0, workspaceId }) {
   const res = await fetch(foldersApiUrl(''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, parentId, sort }),
+    body: JSON.stringify({
+      name,
+      parentId,
+      sort,
+      workspaceId: workspaceId || getCurrentWorkspaceId(),
+    }),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'folder_create_failed')
@@ -166,6 +337,7 @@ export async function uploadPdfs(files, opts = {}) {
   const body = new FormData()
   for (const file of list) body.append('files', file)
   if (opts.folderId) body.append('folderId', opts.folderId)
+  body.append('workspaceId', opts.workspaceId || getCurrentWorkspaceId())
   const res = await fetch(apiUrl(''), { method: 'POST', body })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'upload_failed')
@@ -561,6 +733,34 @@ export function mountSystemMenu(opts = {}) {
         note.textContent = '开放访问'
       } else if (status.user) {
         note.textContent = status.user.displayName || status.user.id || '已登录'
+        if (status.devLoginEnabled) {
+          const label = document.createElement('div')
+          label.className = 'system-menu-label'
+          label.textContent = '切换测试账号'
+          panel.appendChild(label)
+          const currentRole = status.user.role || ''
+          for (const role of DEV_LOGIN_ROLES) {
+            const item = document.createElement('button')
+            item.type = 'button'
+            item.className = 'system-menu-item'
+            item.setAttribute('role', 'menuitem')
+            item.dataset.action = 'dev-switch'
+            item.dataset.role = role.id
+            item.textContent =
+              role.id === currentRole ? `${role.label} · 当前` : role.label
+            if (role.id === currentRole) item.disabled = true
+            item.addEventListener('click', async () => {
+              closeMenu()
+              try {
+                await devLogin(role.id)
+                location.reload()
+              } catch (e) {
+                alert(e.message || '切换失败')
+              }
+            })
+            panel.appendChild(item)
+          }
+        }
         const logoutItem = document.createElement('button')
         logoutItem.type = 'button'
         logoutItem.className = 'system-menu-item'
@@ -582,6 +782,9 @@ export function mountSystemMenu(opts = {}) {
         })
       } else {
         note.innerHTML = `<a href="${href('/login')}">登录</a>`
+        if (status.devLoginEnabled) {
+          note.innerHTML += ` · <a href="${href('/login')}">测试账号</a>`
+        }
       }
       host.before(note)
     })

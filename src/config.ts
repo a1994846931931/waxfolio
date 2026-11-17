@@ -77,6 +77,7 @@ export const config = {
   /** Custom topbar logo (PNG); absence means no custom logo. */
   logoPath: path.join(dataDir, 'brand', 'logo.png'),
   catalogPath: path.join(dataDir, 'catalog.json'),
+  workspacesPath: path.join(dataDir, 'workspaces.json'),
   settingsPath: path.join(dataDir, 'settings.json'),
   fileEncryptionKey: requireHexKey(process.env.FILE_ENCRYPTION_KEY),
   maxUploadBytes: Math.max(1, maxUploadMb) * 1024 * 1024,
@@ -118,6 +119,7 @@ export function ensureDataDirs(): void {
       'utf8',
     )
   }
+  // workspaces.json is created lazily by workspaceStore.ensureWorkspaces()
   if (!fs.existsSync(config.settingsPath)) {
     fs.writeFileSync(
       config.settingsPath,

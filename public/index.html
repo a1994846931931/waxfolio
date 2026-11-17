@@ -73,7 +73,9 @@
         listFiles,
         listFolders,
         mountSystemMenu,
+        mountWorkspaceSwitcher,
         renderPdfPages,
+        setCurrentWorkspaceId,
       } from './assets/app.js'
 
       const els = {
@@ -282,6 +284,13 @@
 
       showDesert(true)
       mountSystemMenu({ pageLabel: '阅读' })
+      const workspaceReady = mountWorkspaceSwitcher({
+        onChange: () => {
+          selectedId = null
+          showDesert(true)
+          refresh().catch((e) => alert(String(e.message || e)))
+        },
+      })
       fetchPublicConfig()
         .then((cfg) => {
           if (cfg.watermarkLabel) watermarkLabel = String(cfg.watermarkLabel)
@@ -289,7 +298,9 @@
         })
         .catch(() => {})
         .finally(() => {
-          refresh()
+          Promise.resolve(workspaceReady)
+            .catch(() => {})
+            .then(() => refresh())
             .then(async () => {
               const want = new URLSearchParams(location.search).get('id')
               if (!want) return
@@ -300,7 +311,13 @@
               }
               try {
                 const meta = await getFile(want)
-                if (meta) openFile(meta)
+                if (!meta) return
+                if (meta.workspaceId) {
+                  setCurrentWorkspaceId(meta.workspaceId)
+                  await refresh()
+                }
+                const again = files.find((x) => x.id === want) || meta
+                openFile(again)
               } catch {
                 /* ignore */
               }

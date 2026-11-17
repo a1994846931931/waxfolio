@@ -1,8 +1,10 @@
 import { resolveAuthMode } from './auth/authService.js'
 import { config, ensureDataDirs } from './config.js'
 import { createApp } from './app.js'
+import { ensureWorkspaces } from './storage/workspaceStore.js'
 
 ensureDataDirs()
+ensureWorkspaces()
 
 const mode = resolveAuthMode()
 if (mode === 'sso' && !config.auth.sessionSecret) {

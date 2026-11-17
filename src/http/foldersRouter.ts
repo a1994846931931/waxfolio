@@ -10,17 +10,38 @@ import {
   updateFolder,
 } from '../storage/catalog.js'
 import { purgeStoredFolder } from '../storage/blobStore.js'
+import { resolveActiveWorkspaceId } from '../storage/workspaceStore.js'
 
 export const foldersRouter = Router()
 
+function readWorkspaceId(req: { query: Record<string, unknown>; body?: unknown }): string {
+  const q = req.query.workspaceId
+  if (typeof q === 'string' && q.trim()) return resolveActiveWorkspaceId(q)
+  const body = (req.body || {}) as { workspaceId?: unknown }
+  if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+    return resolveActiveWorkspaceId(body.workspaceId)
+  }
+  return resolveActiveWorkspaceId('')
+}
+
 foldersRouter.get('/', (req, res) => {
-  const trash =
-    req.query.trash === '1' || req.query.trash === 'true'
-      ? true
-      : req.query.trash === 'all'
-        ? ('all' as const)
-        : false
-  res.json({ folders: listFolders({ trash }) })
+  try {
+    const workspaceId = readWorkspaceId(req)
+    const trash =
+      req.query.trash === '1' || req.query.trash === 'true'
+        ? true
+        : req.query.trash === 'all'
+          ? ('all' as const)
+          : false
+    res.json({ folders: listFolders({ trash, workspaceId }), workspaceId })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'WORKSPACE_NOT_FOUND') {
+      res.status(404).json({ error: 'workspace_not_found' })
+      return
+    }
+    throw err
+  }
 })
 
 foldersRouter.get('/:id', (req, res) => {
@@ -37,6 +58,7 @@ foldersRouter.post('/', (req, res) => {
     name?: unknown
     parentId?: unknown
     sort?: unknown
+    workspaceId?: unknown
   }
   if (typeof body.name !== 'string') {
     res.status(400).json({ error: 'invalid_name' })
@@ -68,8 +90,10 @@ foldersRouter.post('/', (req, res) => {
 
   const now = new Date().toISOString()
   try {
+    const workspaceId = resolveActiveWorkspaceId(body.workspaceId)
     const folder = addFolder({
       id: nanoid(12),
+      workspaceId,
       parentId,
       name,
       sort,
@@ -80,12 +104,20 @@ foldersRouter.post('/', (req, res) => {
     res.status(201).json({ folder })
   } catch (err) {
     const code = (err as { code?: string }).code
+    if (code === 'WORKSPACE_NOT_FOUND') {
+      res.status(404).json({ error: 'workspace_not_found' })
+      return
+    }
     if (code === 'PARENT_NOT_FOUND') {
       res.status(400).json({ error: 'parent_not_found' })
       return
     }
     if (code === 'FOLDER_IN_TRASH') {
       res.status(409).json({ error: 'folder_in_trash' })
+      return
+    }
+    if (code === 'WORKSPACE_MISMATCH') {
+      res.status(400).json({ error: 'workspace_mismatch' })
       return
     }
     console.error('[folders/create]', err)
@@ -169,6 +201,10 @@ foldersRouter.patch('/:id', (req, res) => {
     }
     if (code === 'FOLDER_IN_TRASH') {
       res.status(409).json({ error: 'folder_in_trash' })
+      return
+    }
+    if (code === 'WORKSPACE_MISMATCH') {
+      res.status(400).json({ error: 'workspace_mismatch' })
       return
     }
     console.error('[folders/patch]', err)

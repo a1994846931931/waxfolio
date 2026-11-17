@@ -1,9 +1,12 @@
 import fs from 'node:fs'
 import { config } from '../config.js'
 import { decodeUploadFilename } from '../util/filenameEncoding.js'
+import { DEFAULT_WORKSPACE_ID } from './workspaceStore.js'
 
 export type FolderRecord = {
   id: string
+  /** Isolation boundary; folders never cross workspaces. */
+  workspaceId: string
   /** null = top-level */
   parentId: string | null
   name: string
@@ -16,6 +19,7 @@ export type FolderRecord = {
 
 export type FileRecord = {
   id: string
+  workspaceId: string
   originalName: string
   mimeType: string
   size: number
@@ -44,6 +48,8 @@ export type FolderPatch = {
 }
 
 export type ListFilesOptions = {
+  /** Required for listing; scopes results to one workspace. */
+  workspaceId?: string
   /** Include hidden files (admin). Default false. */
   includeHidden?: boolean
   /** Case-insensitive substring match on originalName. */
@@ -59,6 +65,7 @@ export type ListFilesOptions = {
 }
 
 export type ListFoldersOptions = {
+  workspaceId?: string
   trash?: boolean | 'all'
 }
 
@@ -68,18 +75,26 @@ type CatalogDoc = {
   files: FileRecord[]
 }
 
-type RawFile = Omit<FileRecord, 'updatedAt' | 'visible' | 'folderId' | 'deletedAt'> & {
+type RawFile = Omit<
+  FileRecord,
+  'updatedAt' | 'visible' | 'folderId' | 'deletedAt' | 'workspaceId'
+> & {
   updatedAt?: string
   visible?: boolean
   folderId?: string | null
   deletedAt?: string | null
+  workspaceId?: string
 }
 
-type RawFolder = Omit<FolderRecord, 'updatedAt' | 'parentId' | 'sort' | 'deletedAt'> & {
+type RawFolder = Omit<
+  FolderRecord,
+  'updatedAt' | 'parentId' | 'sort' | 'deletedAt' | 'workspaceId'
+> & {
   updatedAt?: string
   parentId?: string | null
   sort?: number
   deletedAt?: string | null
+  workspaceId?: string
 }
 
 function isTrashed(row: { deletedAt: string | null }): boolean {
@@ -89,6 +104,7 @@ function isTrashed(row: { deletedAt: string | null }): boolean {
 function normalizeFile(raw: RawFile): FileRecord {
   return {
     id: raw.id,
+    workspaceId: String(raw.workspaceId || '').trim() || DEFAULT_WORKSPACE_ID,
     originalName: decodeUploadFilename(raw.originalName),
     mimeType: raw.mimeType,
     size: raw.size,
@@ -104,6 +120,7 @@ function normalizeFile(raw: RawFile): FileRecord {
 function normalizeFolder(raw: RawFolder): FolderRecord {
   return {
     id: raw.id,
+    workspaceId: String(raw.workspaceId || '').trim() || DEFAULT_WORKSPACE_ID,
     parentId: raw.parentId ?? null,
     name: raw.name,
     sort: typeof raw.sort === 'number' ? raw.sort : 0,
@@ -146,6 +163,27 @@ function readDoc(): CatalogDoc {
     if (folder.parentId && !folderIds.has(folder.parentId)) folder.parentId = null
   }
 
+  // Folder links must stay inside the same workspace.
+  const folderById = new Map(doc.folders.map((f) => [f.id, f]))
+  for (const file of doc.files) {
+    if (!file.folderId) continue
+    const folder = folderById.get(file.folderId)
+    if (!folder) {
+      file.folderId = null
+      continue
+    }
+    if (folder.workspaceId !== file.workspaceId) {
+      file.workspaceId = folder.workspaceId
+    }
+  }
+  for (const folder of doc.folders) {
+    if (!folder.parentId) continue
+    const parent = folderById.get(folder.parentId)
+    if (!parent || parent.workspaceId !== folder.workspaceId) {
+      folder.parentId = null
+    }
+  }
+
   const dirty =
     Array.isArray(parsed) ||
     doc.files.some((f, i) => {
@@ -155,7 +193,8 @@ function readDoc(): CatalogDoc {
         src.visible === undefined ||
         !src.updatedAt ||
         src.folderId === undefined ||
-        src.deletedAt === undefined
+        src.deletedAt === undefined ||
+        !src.workspaceId
       )
     }) ||
     doc.folders.some((f, i) => {
@@ -164,7 +203,8 @@ function readDoc(): CatalogDoc {
         !src.updatedAt ||
         src.parentId === undefined ||
         src.sort === undefined ||
-        src.deletedAt === undefined
+        src.deletedAt === undefined ||
+        !src.workspaceId
       )
     })
 
@@ -213,7 +253,11 @@ function collectSubtreeIds(folders: FolderRecord[], rootId: string): Set<string>
   return ids
 }
 
-function requireActiveFolder(doc: CatalogDoc, folderId: string | null | undefined): void {
+function requireActiveFolder(
+  doc: CatalogDoc,
+  folderId: string | null | undefined,
+  workspaceId?: string,
+): void {
   if (!folderId) return
   const folder = doc.folders.find((f) => f.id === folderId)
   if (!folder) {
@@ -222,11 +266,17 @@ function requireActiveFolder(doc: CatalogDoc, folderId: string | null | undefine
   if (isTrashed(folder)) {
     throw Object.assign(new Error('folder in trash'), { code: 'FOLDER_IN_TRASH' })
   }
+  if (workspaceId && folder.workspaceId !== workspaceId) {
+    throw Object.assign(new Error('workspace mismatch'), { code: 'WORKSPACE_MISMATCH' })
+  }
 }
 
 export function listFolders(opts: ListFoldersOptions = {}): FolderRecord[] {
   return withDoc((doc) => {
-    const rows = matchTrash(doc.folders, opts.trash)
+    let rows = matchTrash(doc.folders, opts.trash)
+    if (opts.workspaceId) {
+      rows = rows.filter((r) => r.workspaceId === opts.workspaceId)
+    }
     return [...rows].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'zh'))
   })
 }
@@ -240,6 +290,7 @@ export function addFolder(record: FolderRecord): FolderRecord {
     if (doc.folders.some((f) => f.id === record.id)) {
       throw new Error('duplicate folder id')
     }
+    const workspaceId = String(record.workspaceId || '').trim() || DEFAULT_WORKSPACE_ID
     if (record.parentId) {
       const parent = doc.folders.find((f) => f.id === record.parentId)
       if (!parent) {
@@ -248,8 +299,15 @@ export function addFolder(record: FolderRecord): FolderRecord {
       if (isTrashed(parent)) {
         throw Object.assign(new Error('parent in trash'), { code: 'FOLDER_IN_TRASH' })
       }
+      if (parent.workspaceId !== workspaceId) {
+        throw Object.assign(new Error('workspace mismatch'), { code: 'WORKSPACE_MISMATCH' })
+      }
     }
-    const next = normalizeFolder({ ...record, deletedAt: record.deletedAt ?? null })
+    const next = normalizeFolder({
+      ...record,
+      workspaceId,
+      deletedAt: record.deletedAt ?? null,
+    })
     doc.folders.push(next)
     writeDoc(doc)
     return next
@@ -293,6 +351,9 @@ export function updateFolder(id: string, patch: FolderPatch): FolderRecord | und
         }
         if (isTrashed(parent)) {
           throw Object.assign(new Error('parent in trash'), { code: 'FOLDER_IN_TRASH' })
+        }
+        if (parent.workspaceId !== current.workspaceId) {
+          throw Object.assign(new Error('workspace mismatch'), { code: 'WORKSPACE_MISMATCH' })
         }
         if (isDescendant(doc.folders, id, patch.parentId)) {
           throw Object.assign(new Error('cycle'), { code: 'INVALID_PARENT' })
@@ -432,6 +493,9 @@ export function removeFolder(id: string): boolean {
 export function listFiles(opts: ListFilesOptions = {}): FileRecord[] {
   return withDoc((doc) => {
     let rows = matchTrash(doc.files, opts.trash)
+    if (opts.workspaceId) {
+      rows = rows.filter((r) => r.workspaceId === opts.workspaceId)
+    }
     if (!opts.includeHidden) {
       rows = rows.filter((r) => r.visible)
     }
@@ -455,8 +519,12 @@ export function addFile(record: FileRecord): void {
     if (doc.files.some((r) => r.id === record.id)) {
       throw new Error('duplicate file id')
     }
-    const next = normalizeFile({ ...record, deletedAt: record.deletedAt ?? null })
-    requireActiveFolder(doc, next.folderId)
+    const next = normalizeFile({
+      ...record,
+      workspaceId: String(record.workspaceId || '').trim() || DEFAULT_WORKSPACE_ID,
+      deletedAt: record.deletedAt ?? null,
+    })
+    requireActiveFolder(doc, next.folderId, next.workspaceId)
     doc.files.push(next)
     writeDoc(doc)
   })
@@ -487,7 +555,7 @@ export function updateFile(id: string, patch: FilePatch): FileRecord | undefined
       next.visible = Boolean(patch.visible)
     }
     if (patch.folderId !== undefined) {
-      requireActiveFolder(doc, patch.folderId)
+      requireActiveFolder(doc, patch.folderId, current.workspaceId)
       next.folderId = patch.folderId
     }
 

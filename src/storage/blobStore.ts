@@ -45,6 +45,7 @@ export function storePdf(params: {
   originalName: string
   plaintext: Buffer
   folderId?: string | null
+  workspaceId: string
 }): FileRecord {
   const mimeType = 'application/pdf'
   const contentSha256 = sha256Hex(params.plaintext)
@@ -57,6 +58,7 @@ export function storePdf(params: {
   const now = new Date().toISOString()
   const record: FileRecord = {
     id: params.id,
+    workspaceId: params.workspaceId,
     originalName: params.originalName,
     mimeType,
     size: params.plaintext.length,

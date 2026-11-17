@@ -19,6 +19,8 @@
       import {
         applyBrand,
         authApiUrl,
+        DEV_LOGIN_ROLES,
+        devLogin,
         fetchPublicConfig,
         href,
         publicPrefix,
@@ -76,9 +78,17 @@
           lead.textContent = '外部登录尚未配置。请联系管理员，或在开发环境使用测试登录。'
         }
         if (data.devLoginEnabled) {
-          bits.push(
-            `<button type="button" class="btn btn-ghost" id="devBtn">测试登录（管理员）</button>`,
-          )
+          const opts = DEV_LOGIN_ROLES.map(
+            (r) => `<option value="${r.id}">${r.label}（${r.id}）</option>`,
+          ).join('')
+          bits.push(`
+            <div class="login-dev" id="devLoginBox">
+              <label class="login-dev-label">
+                <span>测试账号</span>
+                <select id="devRole" aria-label="测试角色">${opts}</select>
+              </label>
+              <button type="button" class="btn btn-ghost" id="devBtn">测试登录</button>
+            </div>`)
         }
         actions.innerHTML = bits.join('') || '<p class="login-muted">暂无可用的登录方式</p>'
 
@@ -97,19 +107,17 @@
         })
 
         document.getElementById('devBtn')?.addEventListener('click', async () => {
-          const r = await fetch(authApiUrl('/dev-login'), {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ role: 'admin' }),
-          })
-          const body = await r.json().catch(() => ({}))
-          if (!r.ok) {
+          const role = document.getElementById('devRole')?.value || 'admin'
+          const btn = document.getElementById('devBtn')
+          if (btn) btn.disabled = true
+          try {
+            await devLogin(role)
+            location.replace(redirect)
+          } catch (e) {
             errEl.hidden = false
-            errEl.textContent = body.error || '测试登录失败'
-            return
+            errEl.textContent = e.message || '测试登录失败'
+            if (btn) btn.disabled = false
           }
-          location.replace(redirect)
         })
       }
 

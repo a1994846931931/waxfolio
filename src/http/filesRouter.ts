@@ -13,6 +13,7 @@ import {
   storePdf,
 } from '../storage/blobStore.js'
 import { decodeUploadFilename } from '../util/filenameEncoding.js'
+import { resolveActiveWorkspaceId } from '../storage/workspaceStore.js'
 
 const MAX_FILES_PER_UPLOAD = 20
 
@@ -44,24 +45,39 @@ function collectUploadFiles(req: Express.Request): Express.Multer.File[] {
 export const filesRouter = Router()
 
 filesRouter.get('/', (req, res) => {
-  const includeHidden =
-    req.query.includeHidden === '1' ||
-    req.query.includeHidden === 'true' ||
-    req.query.scope === 'admin'
-  const q = typeof req.query.q === 'string' ? req.query.q : undefined
-  let folderId: string | null | undefined
-  if (req.query.folderId === '' || req.query.folderId === 'null') {
-    folderId = null
-  } else if (typeof req.query.folderId === 'string') {
-    folderId = req.query.folderId
+  try {
+    const workspaceId = resolveActiveWorkspaceId(
+      typeof req.query.workspaceId === 'string' ? req.query.workspaceId : '',
+    )
+    const includeHidden =
+      req.query.includeHidden === '1' ||
+      req.query.includeHidden === 'true' ||
+      req.query.scope === 'admin'
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined
+    let folderId: string | null | undefined
+    if (req.query.folderId === '' || req.query.folderId === 'null') {
+      folderId = null
+    } else if (typeof req.query.folderId === 'string') {
+      folderId = req.query.folderId
+    }
+    const trash =
+      req.query.trash === '1' || req.query.trash === 'true'
+        ? true
+        : req.query.trash === 'all'
+          ? ('all' as const)
+          : false
+    res.json({
+      files: listStoredFiles({ includeHidden, q, folderId, trash, workspaceId }),
+      workspaceId,
+    })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'WORKSPACE_NOT_FOUND') {
+      res.status(404).json({ error: 'workspace_not_found' })
+      return
+    }
+    throw err
   }
-  const trash =
-    req.query.trash === '1' || req.query.trash === 'true'
-      ? true
-      : req.query.trash === 'all'
-        ? ('all' as const)
-        : false
-  res.json({ files: listStoredFiles({ includeHidden, q, folderId, trash }) })
 })
 
 filesRouter.get('/:id', (req, res) => {
@@ -126,6 +142,20 @@ filesRouter.post(
     const rawFolder = typeof req.body?.folderId === 'string' ? req.body.folderId.trim() : ''
     if (rawFolder && rawFolder !== 'null') folderId = rawFolder
 
+    let workspaceId: string
+    try {
+      workspaceId = resolveActiveWorkspaceId(
+        typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : '',
+      )
+    } catch (err) {
+      const code = (err as { code?: string }).code
+      if (code === 'WORKSPACE_NOT_FOUND') {
+        res.status(404).json({ error: 'workspace_not_found' })
+        return
+      }
+      throw err
+    }
+
     const saved = []
     const errors: { name: string; error: string }[] = []
 
@@ -142,6 +172,7 @@ filesRouter.post(
             originalName: name,
             plaintext: file.buffer,
             folderId,
+            workspaceId,
           }),
         )
       } catch (err) {
@@ -154,7 +185,9 @@ filesRouter.post(
               ? 'folder_not_found'
               : code === 'FOLDER_IN_TRASH'
                 ? 'folder_in_trash'
-                : 'store_failed',
+                : code === 'WORKSPACE_MISMATCH'
+                  ? 'workspace_mismatch'
+                  : 'store_failed',
         })
       }
     }

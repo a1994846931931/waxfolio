@@ -121,6 +121,7 @@
         listFiles,
         listFolders,
         mountSystemMenu,
+        mountWorkspaceSwitcher,
         moveFile,
         patchFolder,
         purgeFile,
@@ -165,6 +166,13 @@
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
       mountSystemMenu({ pageLabel: '管理' })
+      const workspaceReady = mountWorkspaceSwitcher({
+        onChange: () => {
+          selected = 'all'
+          focusedFileId = null
+          refresh().catch((e) => setStatus(String(e.message || e), true))
+        },
+      })
 
       /** @type {'all'|'unfiled'|'trash'|string} */
       let selected = 'all'
@@ -830,7 +838,10 @@
       els.sideSearch.addEventListener('input', () => onSearchInput('side'))
       els.tableSearch.addEventListener('input', () => onSearchInput('table'))
 
-      refresh().catch((e) => setStatus(String(e.message || e), true))
+      Promise.resolve(workspaceReady)
+        .catch(() => {})
+        .then(() => refresh())
+        .catch((e) => setStatus(String(e.message || e), true))
     </script>
   </body>
 </html>

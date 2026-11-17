@@ -2,7 +2,7 @@
 
 **a sealed reader** — small, self-hosted controlled PDF reading: encrypt at rest, decrypt for online preview.
 
-Current scope: **upload / encrypt / store / read**. Open access is the default for local trials. Organizational login: `docs/Auth.md`. Do not expose open mode on untrusted networks.
+Current scope: **upload / encrypt / store / read**, plus **workspaces** (isolation boundary with a topbar switcher). Open access is the default for local trials. Organizational login: `docs/Auth.md`. Do not expose open mode on untrusted networks.
 
 ## Quick start
 

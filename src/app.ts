@@ -10,7 +10,9 @@ import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
 import { settingsRouter } from './http/settingsRouter.js'
+import { workspacesRouter } from './http/workspacesRouter.js'
 import { getSettingsResponse } from './storage/settingsStore.js'
+import { listWorkspaces } from './storage/workspaceStore.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const publicDir = path.resolve(__dirname, '../public')
@@ -49,6 +51,8 @@ export function createApp() {
       settings,
       effective,
       authMode,
+      // Discoverable now; membership / apply comes later.
+      workspaces: listWorkspaces(),
     })
   })
 
@@ -58,6 +62,7 @@ export function createApp() {
 
   base.use(enforceLogin)
 
+  base.use('/api/workspaces', workspacesRouter)
   base.use('/api/settings', settingsRouter)
   base.use('/api/folders', foldersRouter)
   base.use('/api/files', filesRouter)

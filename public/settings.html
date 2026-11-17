@@ -29,6 +29,7 @@
                 品牌
               </button>
               <button type="button" class="settings-nav-item" data-section="reader">阅读</button>
+              <button type="button" class="settings-nav-item" data-section="workspaces">工作区</button>
               <button
                 type="button"
                 class="settings-nav-item is-soon"
@@ -98,6 +99,33 @@
                 </div>
               </div>
 
+              <div class="settings-section" data-section="workspaces" hidden>
+                <div class="admin-card">
+                  <h3>工作区</h3>
+                  <p class="hint">
+                    工作区是隔离边界（与文件夹不同）。当前可发现、可切换；成员申请与强制鉴权下一步再做。
+                  </p>
+                  <div class="settings-form" style="margin-top: 12px">
+                    <label class="settings-field">
+                      <span>新建工作区</span>
+                      <div class="logo-row">
+                        <input
+                          type="text"
+                          id="workspaceNameInput"
+                          maxlength="80"
+                          autocomplete="off"
+                          placeholder="例如：质检部"
+                        />
+                        <button type="button" class="btn btn-primary" id="workspaceCreateBtn">
+                          创建
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+                  <ul class="workspace-admin-list" id="workspaceList"></ul>
+                </div>
+              </div>
+
               <div class="status" id="settingsStatus"></div>
             </div>
           </div>
@@ -129,19 +157,24 @@
         LOGO_EXPORT_SIZE,
         LOGO_SOURCE_MAX_BYTES,
         applyBrand,
+        createWorkspace,
         exportLogoDataUrl,
         fetchSettings,
         href,
+        listWorkspaces,
         loadCropper,
         loadImageFromFile,
         mountSystemMenu,
+        mountWorkspaceSwitcher,
         patchSettings,
+        patchWorkspace,
         resolveLogoSrc,
       } from './assets/app.js'
 
       const SECTION_TITLES = {
         brand: '品牌',
         reader: '阅读',
+        workspaces: '工作区',
       }
 
       const els = {
@@ -160,6 +193,9 @@
         logoZoomInBtn: document.getElementById('logoZoomInBtn'),
         logoZoomOutBtn: document.getElementById('logoZoomOutBtn'),
         logoResetBtn: document.getElementById('logoResetBtn'),
+        workspaceNameInput: document.getElementById('workspaceNameInput'),
+        workspaceCreateBtn: document.getElementById('workspaceCreateBtn'),
+        workspaceList: document.getElementById('workspaceList'),
         navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
         sections: [...document.querySelectorAll('.settings-section[data-section]')],
       }
@@ -167,6 +203,7 @@
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
       mountSystemMenu({ pageLabel: '设置' })
+      mountWorkspaceSwitcher()
 
       let activeSection = 'brand'
       let pendingLogo = null
@@ -184,6 +221,7 @@
         if (!SECTION_TITLES[section]) return
         activeSection = section
         els.panelTitle.textContent = SECTION_TITLES[section]
+        els.saveSettingsBtn.hidden = section === 'workspaces'
         for (const item of els.navItems) {
           item.classList.toggle('is-active', item.dataset.section === section)
         }
@@ -195,6 +233,44 @@
           if (location.hash !== next) history.replaceState(null, '', next)
         }
         setSettingsStatus('')
+        if (section === 'workspaces') {
+          loadWorkspaces().catch((e) => setSettingsStatus(String(e.message || e), true))
+        }
+      }
+
+      async function loadWorkspaces() {
+        const workspaces = await listWorkspaces()
+        els.workspaceList.replaceChildren()
+        for (const ws of workspaces) {
+          const li = document.createElement('li')
+          li.className = 'workspace-admin-item'
+          const name = document.createElement('span')
+          name.className = 'workspace-admin-name'
+          name.textContent = ws.name
+          const meta = document.createElement('span')
+          meta.className = 'workspace-admin-meta'
+          meta.textContent = ws.id === 'default' ? '默认' : ws.id
+          const renameBtn = document.createElement('button')
+          renameBtn.type = 'button'
+          renameBtn.className = 'btn btn-ghost'
+          renameBtn.textContent = '重命名'
+          renameBtn.addEventListener('click', async () => {
+            const next = prompt('工作区名称', ws.name)
+            if (next == null) return
+            const trimmed = next.trim()
+            if (!trimmed || trimmed === ws.name) return
+            try {
+              await patchWorkspace(ws.id, { name: trimmed })
+              setSettingsStatus('已重命名')
+              await loadWorkspaces()
+              await mountWorkspaceSwitcher()
+            } catch (e) {
+              setSettingsStatus(String(e.message || e), true)
+            }
+          })
+          li.append(name, meta, renameBtn)
+          els.workspaceList.appendChild(li)
+        }
       }
 
       function showLogoPreview(logo) {
@@ -358,6 +434,27 @@
           setSettingsStatus(String(e.message || e), true)
         } finally {
           els.saveSettingsBtn.disabled = false
+        }
+      })
+
+      els.workspaceCreateBtn.addEventListener('click', async () => {
+        const name = (els.workspaceNameInput.value || '').trim()
+        if (!name) {
+          setSettingsStatus('请填写工作区名称', true)
+          return
+        }
+        els.workspaceCreateBtn.disabled = true
+        setSettingsStatus('创建中…')
+        try {
+          await createWorkspace({ name })
+          els.workspaceNameInput.value = ''
+          setSettingsStatus('已创建')
+          await loadWorkspaces()
+          await mountWorkspaceSwitcher()
+        } catch (e) {
+          setSettingsStatus(String(e.message || e), true)
+        } finally {
+          els.workspaceCreateBtn.disabled = false
         }
       })
 
