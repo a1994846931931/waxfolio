@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { nanoid } from 'nanoid'
+import { denyUnlessWorkspaceAccess } from '../auth/workspaceAccess.js'
 import {
   addFolder,
   getFolder,
@@ -27,6 +28,7 @@ function readWorkspaceId(req: { query: Record<string, unknown>; body?: unknown }
 foldersRouter.get('/', (req, res) => {
   try {
     const workspaceId = readWorkspaceId(req)
+    if (!denyUnlessWorkspaceAccess(req, res, workspaceId, 'read')) return
     const trash =
       req.query.trash === '1' || req.query.trash === 'true'
         ? true
@@ -50,6 +52,7 @@ foldersRouter.get('/:id', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
+  if (!denyUnlessWorkspaceAccess(req, res, folder.workspaceId, 'read')) return
   res.json({ folder })
 })
 
@@ -91,6 +94,7 @@ foldersRouter.post('/', (req, res) => {
   const now = new Date().toISOString()
   try {
     const workspaceId = resolveActiveWorkspaceId(body.workspaceId)
+    if (!denyUnlessWorkspaceAccess(req, res, workspaceId, 'write')) return
     const folder = addFolder({
       id: nanoid(12),
       workspaceId,
@@ -126,6 +130,12 @@ foldersRouter.post('/', (req, res) => {
 })
 
 foldersRouter.post('/:id/restore', (req, res) => {
+  const existed = getFolder(req.params.id)
+  if (!existed) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
   try {
     const folder = restoreFolder(req.params.id)
     if (!folder) {
@@ -178,6 +188,13 @@ foldersRouter.patch('/:id', (req, res) => {
     return
   }
 
+  const existed = getFolder(req.params.id)
+  if (!existed) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
+
   try {
     const folder = updateFolder(req.params.id, patch)
     if (!folder) {
@@ -214,6 +231,12 @@ foldersRouter.patch('/:id', (req, res) => {
 
 foldersRouter.delete('/:id', (req, res) => {
   const purge = req.query.purge === '1' || req.query.purge === 'true'
+  const existed = getFolder(req.params.id)
+  if (!existed) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
   try {
     if (purge) {
       const ok = purgeStoredFolder(req.params.id)

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>管理 · waxfolio</title>
+    <title>工作区管理 · waxfolio</title>
     <link rel="stylesheet" href="./assets/app.css" />
   </head>
   <body>
@@ -12,7 +12,9 @@
         <div class="brand"><span class="brand-text">waxfolio</span></div>
         <nav class="nav" aria-label="主导航">
           <a href="./">阅读</a>
-          <a class="active" href="./admin">管理</a>
+          <a class="active" href="./admin" hidden>工作区管理</a>
+          <a href="./me" data-nav="me" hidden>我的</a>
+          <a href="./settings" data-nav="settings" hidden>系统设置</a>
         </nav>
         <div class="topbar-spacer"></div>
         <div class="topbar-note" hidden></div>
@@ -34,12 +36,20 @@
             </label>
             <ul class="tree-root" id="treeRoot"></ul>
             <div class="sidebar-empty" id="treeEmpty" hidden>荒漠待开垦：上传第一份 PDF，或新建目录。</div>
+            <div class="workspace-gate" id="workspaceGate" hidden>
+              <p class="workspace-gate-title" id="workspaceGateTitle">无管理权限</p>
+              <p class="workspace-gate-text" id="workspaceGateText">当前工作区不可进行上传与改删。</p>
+              <button type="button" class="btn btn-primary" id="workspaceApplyAdminBtn" hidden>
+                申请成为工作区管理员
+              </button>
+              <button type="button" class="btn btn-primary" id="workspaceApplyBtn" hidden>申请加入</button>
+            </div>
           </div>
         </aside>
 
         <section class="main">
           <div class="main-toolbar">
-            <h1 id="panelTitle">文件管理</h1>
+            <h1 id="panelTitle">文件</h1>
             <div class="topbar-spacer"></div>
             <label class="search-field search-field-inline">
               <span class="visually-hidden">搜索表格</span>
@@ -47,7 +57,27 @@
             </label>
           </div>
           <div class="main-stage">
-            <div class="admin-panel">
+            <div class="admin-panel" id="adminPanel">
+              <div class="admin-card admin-card-members" id="membersCard" hidden>
+                <div class="admin-card-head">
+                  <button
+                    type="button"
+                    class="admin-card-head-btn"
+                    id="membersToggle"
+                    aria-expanded="false"
+                    aria-controls="membersBody"
+                  >
+                    <span class="admin-card-head-title">成员</span>
+                    <span class="attention-pill" id="membersBadge" hidden></span>
+                    <span class="admin-card-head-meta" id="membersMeta"></span>
+                  </button>
+                </div>
+                <div class="admin-card-body" id="membersBody" hidden>
+                  <div class="workspace-member-panel" id="membersPanel"></div>
+                  <div class="status" id="membersStatus"></div>
+                </div>
+              </div>
+
               <div class="admin-card" id="folderCard" hidden>
                 <h3>当前目录</h3>
                 <div class="folder-toolbar">
@@ -86,7 +116,7 @@
                 <div class="desert" id="tableDesert" hidden style="position: relative; min-height: 220px">
                   <div id="desertArt"></div>
                   <h2>您已来到知识荒漠区</h2>
-                  <p>管理台空空如也。上传一份 PDF，荒漠里就会长出第一棵文件。</p>
+                  <p>本区还没有文件。上传一份 PDF，荒漠里就会长出第一棵文档。</p>
                 </div>
                 <div class="table-empty" id="tableEmpty" hidden>没有匹配的文件。</div>
               </div>
@@ -111,26 +141,46 @@
         DESERT_SVG,
         FILE_ICO,
         FOLDER_ICO,
+        addWorkspaceMember,
+        applyMenuVisibility,
+        applyToBecomeWorkspaceAdmin,
+        applyToWorkspace,
+        approveJoinRequest,
         buildFolderTree,
         createFolder,
         deleteFile,
         deleteFolder,
+        fetchAuthStatus,
+        flashStatus,
         folderPathMap,
         formatSize,
+        getCachedWorkspace,
+        getCurrentWorkspaceId,
         href,
         listFiles,
         listFolders,
+        listJoinRequests,
+        listWorkspaceMembers,
+        listWorkspaces,
         mountSystemMenu,
         mountWorkspaceSwitcher,
         moveFile,
         patchFolder,
+        patchWorkspaceMember,
         purgeFile,
         purgeFolder,
+        rejectJoinRequest,
+        removeWorkspaceMember,
         renameFile,
+        resignWorkspaceAdmin,
         restoreFile,
         restoreFolder,
+        setAdminNavAttention,
         setFileVisible,
         uploadPdfs,
+        workspaceHasRead,
+        workspaceHasWrite,
+        workspaceMemberErrorMessage,
       } from './assets/app.js'
 
       const els = {
@@ -138,6 +188,7 @@
         uploadBtn: document.getElementById('uploadBtn'),
         uploadHint: document.getElementById('uploadHint'),
         uploadCard: document.getElementById('uploadCard'),
+        adminPanel: document.getElementById('adminPanel'),
         status: document.getElementById('status'),
         tbody: document.getElementById('tbody'),
         filesHead: document.getElementById('filesHead'),
@@ -145,6 +196,11 @@
         filesTable: document.getElementById('filesTable'),
         treeRoot: document.getElementById('treeRoot'),
         treeEmpty: document.getElementById('treeEmpty'),
+        workspaceGate: document.getElementById('workspaceGate'),
+        workspaceGateTitle: document.getElementById('workspaceGateTitle'),
+        workspaceGateText: document.getElementById('workspaceGateText'),
+        workspaceApplyBtn: document.getElementById('workspaceApplyBtn'),
+        workspaceApplyAdminBtn: document.getElementById('workspaceApplyAdminBtn'),
         tableDesert: document.getElementById('tableDesert'),
         tableEmpty: document.getElementById('tableEmpty'),
         desertArt: document.getElementById('desertArt'),
@@ -155,6 +211,13 @@
         metaSheet: document.getElementById('metaSheet'),
         metaGrid: document.getElementById('metaGrid'),
         panelTitle: document.getElementById('panelTitle'),
+        membersCard: document.getElementById('membersCard'),
+        membersToggle: document.getElementById('membersToggle'),
+        membersBadge: document.getElementById('membersBadge'),
+        membersMeta: document.getElementById('membersMeta'),
+        membersBody: document.getElementById('membersBody'),
+        membersPanel: document.getElementById('membersPanel'),
+        membersStatus: document.getElementById('membersStatus'),
         folderCard: document.getElementById('folderCard'),
         renameFolderBtn: document.getElementById('renameFolderBtn'),
         subFolderBtn: document.getElementById('subFolderBtn'),
@@ -165,7 +228,7 @@
       els.desertArt.innerHTML = DESERT_SVG
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
-      mountSystemMenu({ pageLabel: '管理' })
+      mountSystemMenu({ pageLabel: '工作区管理' })
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
           selected = 'all'
@@ -178,6 +241,8 @@
       let selected = 'all'
       /** Highlight a row after jumping from the tree. */
       let focusedFileId = null
+      /** Current signed-in user id (null in open mode) — used for self resign UX. */
+      let authUserId = null
       let allFiles = []
       let allFolders = []
       let trashFiles = []
@@ -185,9 +250,281 @@
       let pathMap = new Map()
       const collapsed = new Set()
 
+      fetchAuthStatus()
+        .then((status) => {
+          authUserId = status?.user?.id || null
+        })
+        .catch(() => {
+          authUserId = null
+        })
+
       function setStatus(text, isError) {
-        els.status.textContent = text || ''
-        els.status.classList.toggle('is-error', !!isError)
+        flashStatus(els.status, text, isError)
+      }
+
+      function setMembersStatus(text, isError) {
+        flashStatus(els.membersStatus, text, isError)
+      }
+
+      function setMembersExpanded(open, { fromUser = false } = {}) {
+        els.membersBody.hidden = !open
+        els.membersToggle.setAttribute('aria-expanded', open ? 'true' : 'false')
+        els.membersCard.classList.toggle('is-open', open)
+        els.membersMeta.textContent = open
+          ? '收起'
+          : els.membersMeta.dataset.summary || '展开'
+        if (fromUser) {
+          if (open) els.membersCard.dataset.userOpened = '1'
+          else delete els.membersCard.dataset.userOpened
+        }
+      }
+
+      els.membersToggle.addEventListener('click', () => {
+        setMembersExpanded(els.membersBody.hidden, { fromUser: true })
+      })
+
+      let membersWsId = null
+
+      async function renderMembersPanel(ws) {
+        const workspaceId = ws?.id || getCurrentWorkspaceId()
+        if (membersWsId !== workspaceId) {
+          membersWsId = workspaceId
+          delete els.membersCard.dataset.userOpened
+        }
+        const canManage = Boolean(ws?.canManageMembers)
+        els.membersCard.hidden = !canManage
+        if (!canManage) {
+          els.membersPanel.replaceChildren()
+          setMembersStatus('')
+          setAdminNavAttention(0)
+          els.membersCard.classList.remove('is-attention', 'is-open')
+          return
+        }
+        // Resolve self id + cross-workspace attention before rendering roster.
+        let adminAttentionTotal = 0
+        try {
+          const status = await fetchAuthStatus()
+          authUserId = status?.user?.id || null
+          adminAttentionTotal = Number(status?.adminAttention?.total) || 0
+          setAdminNavAttention(adminAttentionTotal)
+        } catch {
+          /* keep prior */
+        }
+        const [members, requests] = await Promise.all([
+          listWorkspaceMembers(workspaceId).catch(() => []),
+          listJoinRequests(workspaceId, 'pending', 'join').catch(() => []),
+        ])
+        const pending = requests.length
+        // Mid-level badge = 本区待审; top-nav already has 全区合计.
+        els.membersCard.classList.toggle('is-attention', pending > 0)
+        if (pending > 0) {
+          els.membersBadge.hidden = false
+          els.membersBadge.textContent = pending > 9 ? '9+' : String(pending)
+          els.membersMeta.dataset.summary = `${members.length} 人`
+          setMembersExpanded(true)
+        } else {
+          els.membersBadge.hidden = true
+          els.membersBadge.textContent = ''
+          els.membersMeta.dataset.summary = `${members.length} 人 · 展开管理`
+          // Keep quiet: collapsed unless user already opened it this session.
+          if (!els.membersCard.dataset.userOpened) setMembersExpanded(false)
+          else setMembersExpanded(true)
+        }
+
+        const host = els.membersPanel
+        host.replaceChildren()
+
+        // Path cue when badge is on another workspace.
+        const elsewhere = Math.max(0, adminAttentionTotal - pending)
+        if (elsewhere > 0) {
+          const cross = document.createElement('div')
+          cross.className = 'workspace-request-banner is-cross-ws'
+          cross.textContent = `另有 ${elsewhere} 条待审在其他工作区 — 用顶栏工作区切换查看`
+          host.appendChild(cross)
+        }
+
+        if (pending) {
+          const banner = document.createElement('div')
+          banner.className = 'workspace-request-banner'
+          banner.textContent = `${pending} 条待审加入申请`
+          host.appendChild(banner)
+          for (const req of requests) {
+            const row = document.createElement('div')
+            row.className = 'workspace-member-row workspace-member-row-pending'
+            const label = document.createElement('span')
+            label.textContent = `${req.displayName}（${req.userId}）`
+            const approveBtn = document.createElement('button')
+            approveBtn.type = 'button'
+            approveBtn.className = 'btn btn-primary'
+            approveBtn.textContent = '批准'
+            approveBtn.addEventListener('click', async () => {
+              try {
+                await approveJoinRequest(workspaceId, req.id, 'reader')
+                setMembersStatus(`已批准 ${req.displayName}`)
+                await listWorkspaces()
+                await renderMembersPanel(getCachedWorkspace(workspaceId))
+              } catch (e) {
+                setMembersStatus(String(e.message || e), true)
+              }
+            })
+            const rejectBtn = document.createElement('button')
+            rejectBtn.type = 'button'
+            rejectBtn.className = 'btn btn-ghost'
+            rejectBtn.textContent = '拒绝'
+            rejectBtn.addEventListener('click', async () => {
+              try {
+                await rejectJoinRequest(workspaceId, req.id)
+                setMembersStatus('已拒绝')
+                await renderMembersPanel(getCachedWorkspace(workspaceId) || ws)
+              } catch (e) {
+                setMembersStatus(String(e.message || e), true)
+              }
+            })
+            row.append(label, approveBtn, rejectBtn)
+            host.appendChild(row)
+          }
+        }
+
+        const memTitle = document.createElement('p')
+        memTitle.className = 'workspace-member-title'
+        memTitle.textContent = `名单（${members.length}）`
+        host.appendChild(memTitle)
+
+        const adminCount = members.filter((m) => m.role === 'workspace_admin').length
+        const isLastAdmin = adminCount <= 1
+
+        async function afterMembershipChange(message) {
+          if (message) setMembersStatus(message)
+          try {
+            const status = await fetchAuthStatus()
+            authUserId = status?.user?.id || null
+            applyMenuVisibility(status)
+          } catch {
+            /* keep prior authUserId */
+          }
+          await refresh()
+        }
+
+        async function handleSelfResign(keepAs) {
+          const tip =
+            keepAs === 'leave'
+              ? '确认退出本工作区？你将失去本区全部权限。'
+              : '确认卸任管理员并降为读者？你仍可阅读本区文件，但无法再管理成员或上传。'
+          if (!confirm(tip)) return
+          try {
+            await resignWorkspaceAdmin(workspaceId, keepAs)
+            await afterMembershipChange(keepAs === 'leave' ? '已退出本工作区' : '已卸任，现为读者')
+          } catch (e) {
+            setMembersStatus(workspaceMemberErrorMessage(e) || String(e.message || e), true)
+          }
+        }
+
+        for (const m of members) {
+          const row = document.createElement('div')
+          row.className = 'workspace-member-row'
+          const isSelf = Boolean(authUserId && m.userId === authUserId)
+          const isAdmin = m.role === 'workspace_admin' || m.role === 'admin'
+          const label = document.createElement('span')
+          label.textContent = isSelf
+            ? `你 · ${m.displayName || m.userId}（${m.userId}）`
+            : `${m.displayName || m.userId}（${m.userId}）`
+
+          // Self as admin: dedicated 卸任 actions (not "manage yourself like others").
+          if (isSelf && isAdmin) {
+            if (isLastAdmin) {
+              const hint = document.createElement('span')
+              hint.className = 'workspace-member-hint'
+              hint.textContent = '唯一管理员 · 请先指定他人再卸任'
+              row.append(label, hint)
+            } else {
+              const demoteBtn = document.createElement('button')
+              demoteBtn.type = 'button'
+              demoteBtn.className = 'btn btn-ghost'
+              demoteBtn.textContent = '降为读者'
+              demoteBtn.addEventListener('click', () => handleSelfResign('reader'))
+              const leaveBtn = document.createElement('button')
+              leaveBtn.type = 'button'
+              leaveBtn.className = 'btn btn-danger'
+              leaveBtn.textContent = '退出本区'
+              leaveBtn.addEventListener('click', () => handleSelfResign('leave'))
+              row.append(label, demoteBtn, leaveBtn)
+            }
+            host.appendChild(row)
+            continue
+          }
+
+          const roleSelect = document.createElement('select')
+          roleSelect.innerHTML = `
+            <option value="reader">工作区读者</option>
+            <option value="workspace_admin">工作区管理员</option>`
+          roleSelect.value = m.role === 'member' ? 'reader' : m.role
+          // Last remaining admin cannot be demoted via the roster UI either.
+          if (isAdmin && isLastAdmin) {
+            roleSelect.disabled = true
+            roleSelect.title = '不能降级唯一的工作区管理员'
+          }
+          roleSelect.addEventListener('change', async () => {
+            try {
+              await patchWorkspaceMember(workspaceId, m.userId, { role: roleSelect.value })
+              await afterMembershipChange('已更新角色')
+            } catch (e) {
+              setMembersStatus(workspaceMemberErrorMessage(e) || String(e.message || e), true)
+              roleSelect.value = m.role === 'member' ? 'reader' : m.role
+            }
+          })
+          const removeBtn = document.createElement('button')
+          removeBtn.type = 'button'
+          removeBtn.className = 'btn btn-danger'
+          removeBtn.textContent = '移除'
+          if (isAdmin && isLastAdmin) {
+            removeBtn.disabled = true
+            removeBtn.title = '不能移除唯一的工作区管理员'
+          }
+          removeBtn.addEventListener('click', async () => {
+            if (!confirm(`移除成员 ${m.displayName || m.userId}？`)) return
+            try {
+              await removeWorkspaceMember(workspaceId, m.userId)
+              await afterMembershipChange('已移除')
+            } catch (e) {
+              setMembersStatus(workspaceMemberErrorMessage(e) || String(e.message || e), true)
+            }
+          })
+          row.append(label, roleSelect, removeBtn)
+          host.appendChild(row)
+        }
+
+        const addRow = document.createElement('div')
+        addRow.className = 'workspace-member-add'
+        const userInput = document.createElement('input')
+        userInput.type = 'text'
+        userInput.placeholder = '用户 id'
+        userInput.autocomplete = 'off'
+        const roleSelect = document.createElement('select')
+        roleSelect.innerHTML = `
+          <option value="reader">工作区读者</option>
+          <option value="workspace_admin">工作区管理员</option>`
+        const addBtn = document.createElement('button')
+        addBtn.type = 'button'
+        addBtn.className = 'btn btn-ghost'
+        addBtn.textContent = '添加'
+        addBtn.addEventListener('click', async () => {
+          const userId = (userInput.value || '').trim()
+          if (!userId) {
+            setMembersStatus('请填写用户 id', true)
+            return
+          }
+          try {
+            await addWorkspaceMember(workspaceId, { userId, role: roleSelect.value })
+            userInput.value = ''
+            setMembersStatus('已添加成员')
+            await listWorkspaces()
+            await renderMembersPanel(getCachedWorkspace(workspaceId))
+          } catch (e) {
+            setMembersStatus(String(e.message || e), true)
+          }
+        })
+        addRow.append(userInput, roleSelect, addBtn)
+        host.appendChild(addRow)
       }
 
       function query() {
@@ -727,7 +1064,86 @@
         renderTable()
       }
 
+      function showWorkspaceGate(ws) {
+        const canWrite = workspaceHasWrite(ws)
+        const canRead = workspaceHasRead(ws)
+        const blocked = !canWrite
+        els.workspaceGate.hidden = !blocked
+        els.adminPanel.hidden = blocked
+        els.treeRoot.hidden = blocked
+        els.treeEmpty.hidden = true
+        els.newFolderBtn.hidden = blocked
+        els.sideSearch.disabled = blocked
+        els.refreshBtn.disabled = blocked
+        if (blocked) {
+          els.membersCard.hidden = true
+          els.membersPanel.replaceChildren()
+          setMembersStatus('')
+          setAdminNavAttention(0)
+        }
+        if (!blocked) {
+          els.workspaceGate.classList.remove('is-pending')
+          els.workspaceApplyBtn.hidden = true
+          els.workspaceApplyAdminBtn.hidden = true
+          return false
+        }
+        allFiles = []
+        allFolders = []
+        trashFiles = []
+        trashFolders = []
+        if (!canRead) {
+          const pendingJoin = Boolean(ws?.joinRequestPending)
+          const pendingAdmin = Boolean(ws?.adminRequestPending)
+          els.workspaceGate.classList.toggle('is-pending', pendingJoin || pendingAdmin)
+          if (!ws?.hasAdmin) {
+            els.workspaceGateTitle.textContent = pendingAdmin
+              ? '申请已提交'
+              : '工作区尚无管理员'
+            els.workspaceGateText.textContent = pendingAdmin
+              ? '等待系统管理员在「系统设置」中审批。'
+              : '请先申请成为工作区管理员；有管理员后才能申请加入。'
+            els.workspaceApplyBtn.hidden = true
+            els.workspaceApplyAdminBtn.hidden = pendingAdmin || !ws?.canApplyAdmin
+            els.workspaceApplyAdminBtn.disabled = false
+            els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
+          } else {
+            els.workspaceGateTitle.textContent = pendingJoin ? '申请已提交' : '无访问权限'
+            els.workspaceGateText.textContent = pendingJoin
+              ? '等待工作区管理员审批你的加入申请。'
+              : '获得阅读或管理权限后，才能使用本页。可先在「阅读」页申请加入。'
+            els.workspaceApplyAdminBtn.hidden = true
+            els.workspaceApplyBtn.hidden = pendingJoin || !ws?.canApply
+            els.workspaceApplyBtn.disabled = false
+            els.workspaceApplyBtn.textContent = '申请加入'
+          }
+        } else {
+          const pendingAdmin = Boolean(ws?.adminRequestPending)
+          els.workspaceGate.classList.toggle('is-pending', pendingAdmin)
+          els.workspaceGateTitle.textContent = '只读权限'
+          els.workspaceGateText.textContent =
+            '你可以在「阅读」页浏览本区文件。上传与改删需要工作区管理员权限。'
+          els.workspaceApplyBtn.hidden = true
+          els.workspaceApplyAdminBtn.hidden = !ws?.canApplyAdmin
+          if (ws?.canApplyAdmin) {
+            els.workspaceGateTitle.textContent = pendingAdmin
+              ? '申请已提交'
+              : '工作区尚无管理员'
+            els.workspaceGateText.textContent = pendingAdmin
+              ? '等待系统管理员在「系统设置」中审批。'
+              : '可申请成为工作区管理员，以便上传文件并管理成员。'
+            els.workspaceApplyAdminBtn.disabled = false
+            els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
+            els.workspaceApplyAdminBtn.hidden = pendingAdmin
+          }
+        }
+        return true
+      }
+
       async function refresh() {
+        await listWorkspaces().catch(() => [])
+        const ws = getCachedWorkspace(getCurrentWorkspaceId())
+        if (showWorkspaceGate(ws)) return
+        await renderMembersPanel(ws).catch((e) => setMembersStatus(String(e.message || e), true))
         ;[allFolders, allFiles, trashFolders, trashFiles] = await Promise.all([
           listFolders(),
           listFiles({ includeHidden: true }),
@@ -746,6 +1162,36 @@
         }
         render()
       }
+
+      els.workspaceApplyBtn.addEventListener('click', async () => {
+        const wsId = getCurrentWorkspaceId()
+        els.workspaceApplyBtn.disabled = true
+        els.workspaceApplyBtn.textContent = '提交中…'
+        try {
+          await applyToWorkspace(wsId, 'join')
+          await listWorkspaces()
+          showWorkspaceGate(getCachedWorkspace(wsId))
+        } catch (e) {
+          setStatus(String(e.message || e), true)
+          els.workspaceApplyBtn.disabled = false
+          els.workspaceApplyBtn.textContent = '申请加入'
+        }
+      })
+
+      els.workspaceApplyAdminBtn.addEventListener('click', async () => {
+        const wsId = getCurrentWorkspaceId()
+        els.workspaceApplyAdminBtn.disabled = true
+        els.workspaceApplyAdminBtn.textContent = '提交中…'
+        try {
+          await applyToBecomeWorkspaceAdmin(wsId)
+          await listWorkspaces()
+          showWorkspaceGate(getCachedWorkspace(wsId))
+        } catch (e) {
+          setStatus(String(e.message || e), true)
+          els.workspaceApplyAdminBtn.disabled = false
+          els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
+        }
+      })
 
       function onSearchInput(source) {
         if (source === 'side') els.tableSearch.value = els.sideSearch.value

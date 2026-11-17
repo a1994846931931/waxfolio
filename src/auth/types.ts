@@ -1,6 +1,10 @@
 export type AuthMode = 'open' | 'sso'
 
-export type Role = 'admin' | 'doc_admin' | 'reader' | 'auditor'
+/** Global role only. Workspace admin/reader live on workspaces.json lists. */
+export type Role = 'admin' | 'user'
+
+/** Per-workspace role derived from workspaces.json adminIds / readerIds. */
+export type WorkspaceRole = 'workspace_admin' | 'reader'
 
 export type AuthUser = {
   id: string

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>我的 · waxfolio</title>
+    <link rel="stylesheet" href="./assets/app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-text">waxfolio</span></div>
+        <nav class="nav" aria-label="主导航">
+          <a href="./">阅读</a>
+          <a href="./admin" hidden>工作区管理</a>
+          <a class="active" href="./me" data-nav="me">我的</a>
+          <a href="./settings" data-nav="settings" hidden>系统设置</a>
+        </nav>
+        <div class="topbar-spacer"></div>
+        <div class="topbar-note" hidden></div>
+      </header>
+
+      <div class="body">
+        <aside class="sidebar" aria-label="我的">
+          <div class="sidebar-head">
+            <h2>我的</h2>
+          </div>
+          <div class="sidebar-scroll">
+            <nav class="settings-nav" aria-label="我的">
+              <button type="button" class="settings-nav-item is-active" data-section="overview">
+                概览
+              </button>
+              <button type="button" class="settings-nav-item" data-section="permissions">
+                权限
+              </button>
+              <button type="button" class="settings-nav-item" data-section="requests">
+                申请<span class="nav-attention" id="requestsNavBadge" hidden></span>
+              </button>
+            </nav>
+          </div>
+        </aside>
+
+        <section class="main">
+          <div class="main-toolbar">
+            <h1 id="panelTitle">概览</h1>
+          </div>
+          <div class="main-stage">
+            <div class="admin-panel">
+              <div class="settings-section" data-section="overview">
+                <div class="admin-card">
+                  <h3>登录身份</h3>
+                  <dl class="me-identity" id="meIdentity">
+                    <div><dt>显示名</dt><dd id="meName">…</dd></div>
+                    <div><dt>用户 id</dt><dd id="meId">…</dd></div>
+                    <div><dt>系统角色</dt><dd id="meSystemRole">…</dd></div>
+                  </dl>
+                </div>
+                <div class="admin-card" id="overviewPendingCard" hidden>
+                  <h3>待处理</h3>
+                  <p class="hint" id="overviewPendingHint"></p>
+                  <button type="button" class="btn btn-ghost" id="overviewGotoRequests">
+                    查看我的申请
+                  </button>
+                </div>
+              </div>
+
+              <div class="settings-section" data-section="permissions" hidden>
+                <div class="admin-card">
+                  <h3>工作区权限</h3>
+                  <p class="hint" id="meWsHint">加载中…</p>
+                  <ul class="me-ws-list" id="meWsList"></ul>
+                </div>
+              </div>
+
+              <div class="settings-section" data-section="requests" hidden>
+                <div class="admin-card">
+                  <h3>我的申请</h3>
+                  <p class="hint" id="meReqHint">加载中…</p>
+                  <ul class="me-req-list" id="meReqList"></ul>
+                </div>
+              </div>
+
+              <div class="status" id="meStatus"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        authApiUrl,
+        ensureAuthenticated,
+        markMyRequestsSeen,
+        mountSystemMenu,
+        setMeNavAttention,
+      } from './assets/app.js'
+
+      const SECTION_TITLES = {
+        overview: '概览',
+        permissions: '权限',
+        requests: '申请',
+      }
+
+      const els = {
+        panelTitle: document.getElementById('panelTitle'),
+        meName: document.getElementById('meName'),
+        meId: document.getElementById('meId'),
+        meSystemRole: document.getElementById('meSystemRole'),
+        meWsHint: document.getElementById('meWsHint'),
+        meWsList: document.getElementById('meWsList'),
+        meReqHint: document.getElementById('meReqHint'),
+        meReqList: document.getElementById('meReqList'),
+        meStatus: document.getElementById('meStatus'),
+        overviewPendingCard: document.getElementById('overviewPendingCard'),
+        overviewPendingHint: document.getElementById('overviewPendingHint'),
+        overviewGotoRequests: document.getElementById('overviewGotoRequests'),
+        requestsNavBadge: document.getElementById('requestsNavBadge'),
+        navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
+        sections: [...document.querySelectorAll('.settings-section[data-section]')],
+      }
+
+      /** @type {{ pending: number, unresolvedOutcome: number, total: number }} */
+      let attention = { pending: 0, unresolvedOutcome: 0, total: 0 }
+      let requestsCache = []
+
+      mountSystemMenu({ pageLabel: '我的' })
+
+      function roleLabel(role) {
+        if (role === 'system_admin') return '无本区权限（系统管理员不代行）'
+        if (role === 'workspace_admin') return '工作区管理员'
+        if (role === 'reader' || role === 'member') return '工作区读者'
+        return '无权限'
+      }
+
+      function kindLabel(kind) {
+        return kind === 'become_admin' ? '成为工作区管理员' : '加入工作区'
+      }
+
+      function statusLabel(status) {
+        if (status === 'pending') return '待审'
+        if (status === 'approved') return '已批准'
+        if (status === 'rejected') return '已拒绝'
+        return status || '—'
+      }
+
+      /** Badge only when count > 0 and digit is set — never an empty dot. */
+      function setLocalBadge(count) {
+        const n = Math.max(0, Number(count) || 0)
+        if (n <= 0) {
+          els.requestsNavBadge.hidden = true
+          els.requestsNavBadge.textContent = ''
+        } else {
+          els.requestsNavBadge.textContent = n > 9 ? '9+' : String(n)
+          els.requestsNavBadge.hidden = false
+        }
+        setMeNavAttention(n)
+      }
+
+      function applyAttention(next) {
+        attention = {
+          pending: Number(next?.pending) || 0,
+          unresolvedOutcome: Number(next?.unresolvedOutcome) || 0,
+          total: Number(next?.total) || 0,
+        }
+        setLocalBadge(attention.total)
+      }
+
+      async function acknowledgeOutcomes() {
+        if (!attention.unresolvedOutcome) return
+        try {
+          const data = await markMyRequestsSeen()
+          applyAttention(data.meAttention || { pending: attention.pending, unresolvedOutcome: 0, total: attention.pending })
+          for (const req of requestsCache) {
+            if (req.status === 'approved' || req.status === 'rejected') {
+              req.needsAttention = false
+            }
+          }
+          renderOverviewHints(requestsCache)
+        } catch {
+          /* keep badge; user can retry by reopening */
+        }
+      }
+
+      function showSection(section, { syncHash = true } = {}) {
+        if (!SECTION_TITLES[section]) return
+        els.panelTitle.textContent = SECTION_TITLES[section]
+        for (const item of els.navItems) {
+          item.classList.toggle('is-active', item.dataset.section === section)
+        }
+        for (const panel of els.sections) {
+          panel.hidden = panel.dataset.section !== section
+        }
+        if (syncHash) {
+          const next = `#${section}`
+          if (location.hash !== next) history.replaceState(null, '', next)
+        }
+        // 展开「申请」= 已查看结果类提醒（拒绝/通过），消除可消角标。
+        if (section === 'requests') {
+          acknowledgeOutcomes()
+        }
+      }
+
+      function statusBits(ws) {
+        const bits = []
+        if (ws.adminRequestPending) bits.push('已申请成为管理员')
+        if (ws.joinRequestPending) bits.push('已申请加入')
+        if (ws.canApplyAdmin) bits.push('可申请成为管理员')
+        if (ws.canApply) bits.push('可申请加入')
+        if (!ws.hasAdmin) bits.push('尚无管理员')
+        return bits
+      }
+
+      function renderPermissions(workspaces) {
+        els.meWsList.replaceChildren()
+        if (!workspaces.length) {
+          els.meWsHint.textContent = '暂无工作区。'
+          return
+        }
+        els.meWsHint.textContent = `共 ${workspaces.length} 个可发现工作区。`
+        for (const ws of workspaces) {
+          const li = document.createElement('li')
+          li.className = 'me-ws-item'
+          const title = document.createElement('div')
+          title.className = 'me-ws-title'
+          title.textContent = ws.name
+          const role = document.createElement('div')
+          role.className = 'me-ws-role'
+          role.textContent = roleLabel(ws.myRole)
+          const meta = document.createElement('div')
+          meta.className = 'me-ws-meta'
+          const bits = statusBits(ws)
+          meta.textContent = bits.length
+            ? bits.join(' · ')
+            : ws.id === 'default'
+              ? '默认工作区'
+              : ws.id
+          li.append(title, role, meta)
+          els.meWsList.appendChild(li)
+        }
+      }
+
+      function renderOverviewHints(requests) {
+        const pending = requests.filter((r) => r.status === 'pending')
+        const unseenOut = requests.filter(
+          (r) =>
+            (r.status === 'rejected' || r.status === 'approved') && r.needsAttention,
+        )
+        const rejected = unseenOut.filter((r) => r.status === 'rejected')
+        const approved = unseenOut.filter((r) => r.status === 'approved')
+        const bits = []
+        if (rejected.length) bits.push(`${rejected.length} 条被拒绝（点「申请」查看后消除提醒）`)
+        if (approved.length) bits.push(`${approved.length} 条已通过`)
+        if (pending.length) bits.push(`${pending.length} 条等待审批`)
+        if (!bits.length) {
+          els.overviewPendingCard.hidden = true
+          els.overviewPendingHint.textContent = ''
+          return
+        }
+        els.overviewPendingCard.hidden = false
+        els.overviewPendingHint.textContent = bits.join('；') + '。'
+      }
+
+      function renderRequests(requests) {
+        requestsCache = requests
+        els.meReqList.replaceChildren()
+        renderOverviewHints(requests)
+
+        if (!requests.length) {
+          els.meReqHint.textContent =
+            '还没有提交过申请。可在「阅读」页对无权限工作区发起申请。'
+          return
+        }
+        els.meReqHint.textContent =
+          '展开本页会清除「已通过 / 已拒绝」提醒；仍在等待审批的条目会保留角标。'
+        for (const req of requests) {
+          const li = document.createElement('li')
+          li.className = 'me-req-item'
+          if (req.status === 'pending') li.classList.add('is-pending')
+          if (req.status === 'rejected' && req.needsAttention) li.classList.add('is-rejected')
+          if (req.status === 'approved' && req.needsAttention) li.classList.add('is-approved')
+          const title = document.createElement('div')
+          title.className = 'me-req-title'
+          title.textContent = `${req.workspaceName} · ${kindLabel(req.kind)}`
+          const status = document.createElement('div')
+          status.className = 'me-req-status'
+          status.dataset.status = req.status
+          status.textContent = statusLabel(req.status)
+          const meta = document.createElement('div')
+          meta.className = 'me-req-meta'
+          const when = new Date(req.createdAt).toLocaleString()
+          const bits = [`提交于 ${when}`]
+          if (req.workspaceArchived) bits.push('工作区已归档')
+          if (req.resolvedAt) bits.push(`处理于 ${new Date(req.resolvedAt).toLocaleString()}`)
+          if (req.status === 'rejected' && req.needsAttention) bits.unshift('新结果')
+          if (req.status === 'approved' && req.needsAttention) bits.unshift('新结果')
+          meta.textContent = bits.join(' · ')
+          li.append(title, status, meta)
+          els.meReqList.appendChild(li)
+        }
+      }
+
+      async function loadMe() {
+        const status = await ensureAuthenticated()
+        if (status.mode !== 'open' && !status.authenticated) return
+
+        const res = await fetch(authApiUrl('/me'), { credentials: 'same-origin' })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'me_failed')
+
+        const user = data.user || {}
+        els.meName.textContent = user.displayName || '—'
+        els.meId.textContent = user.id || '—'
+        els.meSystemRole.textContent = data.isSystemAdmin
+          ? '系统管理员'
+          : user.role === 'admin'
+            ? '系统管理员'
+            : '普通用户'
+
+        applyAttention(data.meAttention || { pending: 0, unresolvedOutcome: 0, total: 0 })
+        renderPermissions(data.workspaces || [])
+        renderRequests(data.requests || [])
+
+        // Deep-link to #requests also counts as viewing.
+        const hash = (location.hash || '').replace(/^#/, '')
+        if (hash === 'requests') {
+          await acknowledgeOutcomes()
+        }
+      }
+
+      for (const item of els.navItems) {
+        item.addEventListener('click', () => showSection(item.dataset.section))
+      }
+      els.overviewGotoRequests.addEventListener('click', () => showSection('requests'))
+
+      // Follow the badge: any meAttention → land on 申请 (unless hash set).
+      const bootHash = (location.hash || '').replace(/^#/, '')
+      if (SECTION_TITLES[bootHash]) {
+        showSection(bootHash, { syncHash: false })
+      } else {
+        showSection('overview', { syncHash: false })
+      }
+
+      loadMe()
+        .then(() => {
+          if (bootHash) return
+          if (attention.total > 0) showSection('requests')
+        })
+        .catch((e) => {
+          els.meStatus.textContent = String(e.message || e)
+          els.meStatus.classList.add('is-error')
+        })
+    </script>
+  </body>
+</html>

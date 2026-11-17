@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { requireSystemAdmin } from '../auth/workspaceAccess.js'
 import { config } from '../config.js'
 import {
   getSettingsResponse,
@@ -27,7 +28,7 @@ settingsRouter.get('/logo', (_req, res) => {
   })
 })
 
-settingsRouter.patch('/', (req, res) => {
+settingsRouter.patch('/', requireSystemAdmin, (req, res) => {
   const body = (req.body || {}) as SettingsPatch
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     res.status(400).json({ error: 'invalid_body' })

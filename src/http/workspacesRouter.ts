@@ -1,18 +1,95 @@
 import { Router } from 'express'
+import { requireAuth } from '../auth/middleware.js'
+import {
+  denyUnlessWorkspaceAccess,
+  getWorkspaceAccess,
+  isSystemAdmin,
+  requireSystemAdmin,
+} from '../auth/workspaceAccess.js'
+import {
+  approveJoinRequest,
+  createJoinRequest,
+  findPendingJoinRequest,
+  listJoinRequests,
+  rejectJoinRequest,
+  settleBecomeAdminRequestsAfterAppoint,
+  type JoinRequestKind,
+} from '../storage/membershipStore.js'
 import {
   addWorkspace,
   getWorkspace,
+  listWorkspaceMembers,
   listWorkspaces,
+  removeWorkspaceMember,
   sanitizeWorkspaceName,
+  softDeleteWorkspace,
   updateWorkspace,
+  upsertWorkspaceMember,
 } from '../storage/workspaceStore.js'
+import type { WorkspaceRole } from '../auth/types.js'
+import { getUser } from '../auth/userStore.js'
 
 export const workspacesRouter = Router()
+
+function annotateWorkspace(
+  ws: ReturnType<typeof listWorkspaces>[number],
+  user: Express.Request['user'],
+) {
+  const access = getWorkspaceAccess(user, ws.id)
+  const pendingJoin =
+    user && access.canApply ? findPendingJoinRequest(ws.id, user.id, 'join') : null
+  const pendingAdmin =
+    user && access.canApplyAdmin
+      ? findPendingJoinRequest(ws.id, user.id, 'become_admin')
+      : null
+  // Never leak roster ids on list/detail — managers use GET /:id/members.
+  const { adminIds: _adminIds, readerIds: _readerIds, ...publicWs } = ws
+  return {
+    ...publicWs,
+    myRole: access.myRole,
+    canRead: access.canRead,
+    canWrite: access.canWrite,
+    canManageMembers: access.canManageMembers,
+    hasAdmin: access.hasAdmin,
+    canApply: access.canApply,
+    canApplyAdmin: access.canApplyAdmin,
+    joinRequestPending: Boolean(pendingJoin),
+    adminRequestPending: Boolean(pendingAdmin),
+    adminCount: ws.adminIds.length,
+    readerCount: ws.readerIds.length,
+    /** Pending join count for managers — used by nav badge + workspace switcher path-finding. */
+    joinPendingCount: access.canManageMembers
+      ? listJoinRequests(ws.id, { status: 'pending', kind: 'join' }).length
+      : 0,
+  }
+}
+
+function parseWorkspaceRole(raw: unknown): WorkspaceRole | null {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+  if (s === 'workspace_admin' || s === 'admin' || s === 'ws_admin') return 'workspace_admin'
+  if (s === 'reader' || s === 'member' || s === 'user') return 'reader'
+  return null
+}
+
+function memberPayload(workspaceId: string, userId: string, role: WorkspaceRole) {
+  const stored = getUser(userId)
+  return {
+    workspaceId,
+    userId,
+    role,
+    displayName: stored?.displayName || userId,
+  }
+}
 
 workspacesRouter.get('/', (req, res) => {
   const includeArchived =
     req.query.includeArchived === '1' || req.query.includeArchived === 'true'
-  res.json({ workspaces: listWorkspaces({ includeArchived }) })
+  const workspaces = listWorkspaces({ includeArchived }).map((ws) =>
+    annotateWorkspace(ws, req.user),
+  )
+  res.json({ workspaces })
 })
 
 workspacesRouter.get('/:id', (req, res) => {
@@ -21,10 +98,10 @@ workspacesRouter.get('/:id', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
-  res.json({ workspace })
+  res.json({ workspace: annotateWorkspace(workspace, req.user) })
 })
 
-workspacesRouter.post('/', (req, res) => {
+workspacesRouter.post('/', requireSystemAdmin, (req, res) => {
   const body = (req.body || {}) as { name?: unknown; sort?: unknown }
   if (typeof body.name !== 'string') {
     res.status(400).json({ error: 'invalid_name' })
@@ -45,7 +122,7 @@ workspacesRouter.post('/', (req, res) => {
   }
   try {
     const workspace = addWorkspace({ name, sort })
-    res.status(201).json({ workspace })
+    res.status(201).json({ workspace: annotateWorkspace(workspace, req.user) })
   } catch (err) {
     const code = (err as { code?: string }).code
     if (code === 'INVALID_NAME') {
@@ -61,7 +138,7 @@ workspacesRouter.post('/', (req, res) => {
   }
 })
 
-workspacesRouter.patch('/:id', (req, res) => {
+workspacesRouter.patch('/:id', requireSystemAdmin, (req, res) => {
   const body = (req.body || {}) as {
     name?: unknown
     sort?: unknown
@@ -99,7 +176,7 @@ workspacesRouter.patch('/:id', (req, res) => {
       res.status(404).json({ error: 'not_found' })
       return
     }
-    res.json({ workspace })
+    res.json({ workspace: annotateWorkspace(workspace, req.user) })
   } catch (err) {
     const code = (err as { code?: string }).code
     if (code === 'INVALID_NAME') {
@@ -116,5 +193,486 @@ workspacesRouter.patch('/:id', (req, res) => {
     }
     console.error('[workspaces/patch]', err)
     res.status(500).json({ error: 'patch_failed' })
+  }
+})
+
+/**
+ * Platform bootstrap / orphan recovery: appoint the first workspace admin by user id.
+ * Only when the workspace has no admin yet — does not replace ongoing member management.
+ */
+workspacesRouter.post('/:id/appoint-admin', requireSystemAdmin, (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (workspace.adminIds.length > 0) {
+    res.status(400).json({
+      error: 'has_admin',
+      message: '本区已有工作区管理员。日常成员管理请到「工作区管理」，系统管理员不代行。',
+    })
+    return
+  }
+  const body = (req.body || {}) as { userId?: unknown }
+  const userId = typeof body.userId === 'string' ? body.userId.trim() : ''
+  if (!userId) {
+    res.status(400).json({ error: 'invalid_user_id', message: '请填写用户 id。' })
+    return
+  }
+  try {
+    const membership = upsertWorkspaceMember({
+      workspaceId: workspace.id,
+      userId,
+      role: 'workspace_admin',
+    })
+    const settled = settleBecomeAdminRequestsAfterAppoint({
+      workspaceId: workspace.id,
+      appointedUserId: userId,
+      resolvedBy: req.user?.id || 'system',
+    })
+    const next = getWorkspace(workspace.id)
+    res.status(201).json({
+      membership: memberPayload(workspace.id, userId, membership.role),
+      workspace: next ? annotateWorkspace(next, req.user) : null,
+      settledRequests: settled,
+    })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'INVALID_MEMBERSHIP' || code === 'WORKSPACE_NOT_FOUND') {
+      res.status(400).json({ error: code.toLowerCase() })
+      return
+    }
+    console.error('[workspaces/appoint-admin]', err)
+    res.status(500).json({ error: 'appoint_failed' })
+  }
+})
+
+/** Soft-delete only. */
+workspacesRouter.delete('/:id', requireSystemAdmin, (req, res) => {
+  try {
+    const workspace = softDeleteWorkspace(req.params.id)
+    if (!workspace) {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    res.json({ workspace: annotateWorkspace(workspace, req.user) })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'DEFAULT_WORKSPACE') {
+      res.status(400).json({ error: 'default_workspace' })
+      return
+    }
+    console.error('[workspaces/delete]', err)
+    res.status(500).json({ error: 'delete_failed' })
+  }
+})
+
+workspacesRouter.get('/:id/members', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+  const members = listWorkspaceMembers(workspace.id).map((m) =>
+    memberPayload(m.workspaceId, m.userId, m.role),
+  )
+  res.json({ members, workspaceId: workspace.id })
+})
+
+workspacesRouter.post('/:id/members', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+
+  const body = (req.body || {}) as { userId?: unknown; role?: unknown }
+  const userId = typeof body.userId === 'string' ? body.userId.trim() : ''
+  if (!userId) {
+    res.status(400).json({ error: 'invalid_user_id' })
+    return
+  }
+  const role = parseWorkspaceRole(body.role ?? 'reader')
+  if (!role) {
+    res.status(400).json({ error: 'invalid_role' })
+    return
+  }
+
+  try {
+    const membership = upsertWorkspaceMember({
+      workspaceId: workspace.id,
+      userId,
+      role,
+    })
+    res.status(201).json({ membership: memberPayload(workspace.id, userId, membership.role) })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'INVALID_MEMBERSHIP' || code === 'WORKSPACE_NOT_FOUND') {
+      res.status(400).json({ error: code.toLowerCase() })
+      return
+    }
+    console.error('[workspaces/members/create]', err)
+    res.status(500).json({ error: 'create_failed' })
+  }
+})
+
+const LAST_ADMIN_HINT =
+  '不能卸任或移除最后一名工作区管理员。请先指定其他管理员；若无人接任，需由他人申请「成为工作区管理员」并由系统管理员审批。'
+
+workspacesRouter.patch('/:id/members/:userId', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+
+  const userId = String(req.params.userId || '').trim()
+  const body = (req.body || {}) as { role?: unknown }
+  const role = parseWorkspaceRole(body.role)
+  if (!role) {
+    res.status(400).json({ error: 'invalid_role' })
+    return
+  }
+  const existing = listWorkspaceMembers(workspace.id).find((m) => m.userId === userId)
+  if (!existing) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  try {
+    const membership = upsertWorkspaceMember({ workspaceId: workspace.id, userId, role })
+    res.json({ membership: memberPayload(workspace.id, userId, membership.role) })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'LAST_WORKSPACE_ADMIN') {
+      res.status(400).json({ error: 'last_workspace_admin', message: LAST_ADMIN_HINT })
+      return
+    }
+    if (code === 'INVALID_MEMBERSHIP' || code === 'WORKSPACE_NOT_FOUND') {
+      res.status(400).json({ error: code.toLowerCase() })
+      return
+    }
+    throw err
+  }
+})
+
+workspacesRouter.delete('/:id/members/:userId', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+
+  const userId = String(req.params.userId || '').trim()
+  const existing = listWorkspaceMembers(workspace.id).find((m) => m.userId === userId)
+  if (!existing) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  try {
+    removeWorkspaceMember(workspace.id, userId)
+    res.status(204).end()
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'LAST_WORKSPACE_ADMIN') {
+      res.status(400).json({ error: 'last_workspace_admin', message: LAST_ADMIN_HINT })
+      return
+    }
+    console.error('[workspaces/members/delete]', err)
+    res.status(500).json({ error: 'delete_failed' })
+  }
+})
+
+/**
+ * Self-service resign: workspace admin steps down as reader, or leaves the roster.
+ * Last admin is blocked — orphan recovery stays on become_admin + system admin.
+ */
+workspacesRouter.post('/:id/resign', requireAuth, (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  const user = req.user
+  if (!user) {
+    res.status(400).json({
+      error: 'resign_unavailable',
+      message: '当前登录模式无法识别个人身份，不能卸任。',
+    })
+    return
+  }
+
+  const access = getWorkspaceAccess(user, workspace.id)
+  if (access.myRole !== 'workspace_admin') {
+    res.status(403).json({
+      error: 'not_workspace_admin',
+      message: '只有本区工作区管理员可以卸任。',
+    })
+    return
+  }
+
+  const body = (req.body || {}) as { keepAs?: unknown }
+  const keepRaw = String(body.keepAs || 'reader')
+    .trim()
+    .toLowerCase()
+  const keepAs = keepRaw === 'leave' || keepRaw === 'none' || keepRaw === 'exit' ? 'leave' : 'reader'
+
+  try {
+    if (keepAs === 'leave') {
+      removeWorkspaceMember(workspace.id, user.id)
+      const next = getWorkspace(workspace.id)
+      res.json({
+        keepAs,
+        removed: true,
+        workspace: next ? annotateWorkspace(next, user) : null,
+      })
+      return
+    }
+    const membership = upsertWorkspaceMember({
+      workspaceId: workspace.id,
+      userId: user.id,
+      role: 'reader',
+    })
+    const next = getWorkspace(workspace.id)
+    res.json({
+      keepAs,
+      membership: memberPayload(workspace.id, user.id, membership.role),
+      workspace: next ? annotateWorkspace(next, user) : null,
+    })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'LAST_WORKSPACE_ADMIN') {
+      res.status(400).json({ error: 'last_workspace_admin', message: LAST_ADMIN_HINT })
+      return
+    }
+    console.error('[workspaces/resign]', err)
+    res.status(500).json({ error: 'resign_failed' })
+  }
+})
+
+workspacesRouter.post('/:id/join-requests', requireAuth, (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  const body = (req.body || {}) as { kind?: unknown }
+  const kindRaw = String(body.kind || '').trim().toLowerCase()
+  const access = getWorkspaceAccess(req.user, workspace.id)
+
+  let kind: JoinRequestKind
+  if (kindRaw === 'become_admin' || kindRaw === 'admin') {
+    kind = 'become_admin'
+  } else if (kindRaw === 'join' || kindRaw === 'reader' || kindRaw === 'member' || !kindRaw) {
+    kind = 'join'
+  } else {
+    res.status(400).json({ error: 'invalid_kind' })
+    return
+  }
+
+  if (kind === 'become_admin') {
+    if (!access.canApplyAdmin) {
+      res.status(400).json({
+        error: access.hasAdmin ? 'has_admin' : 'cannot_apply_admin',
+      })
+      return
+    }
+  } else if (!access.canApply) {
+    res.status(400).json({
+      error: access.myRole ? 'already_member' : 'no_admin',
+    })
+    return
+  }
+
+  try {
+    const request = createJoinRequest({
+      workspaceId: workspace.id,
+      userId: req.user!.id,
+      displayName: req.user!.displayName,
+      kind,
+    })
+    res.status(201).json({ request })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (
+      code === 'ALREADY_MEMBER' ||
+      code === 'ALREADY_ADMIN' ||
+      code === 'HAS_ADMIN' ||
+      code === 'NO_ADMIN'
+    ) {
+      res.status(400).json({ error: code.toLowerCase() })
+      return
+    }
+    console.error('[workspaces/join-requests/create]', err)
+    res.status(500).json({ error: 'create_failed' })
+  }
+})
+
+workspacesRouter.get('/:id/join-requests', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  const access = getWorkspaceAccess(req.user, workspace.id)
+  const statusRaw = typeof req.query.status === 'string' ? req.query.status : 'pending'
+  const status =
+    statusRaw === 'all' || statusRaw === 'approved' || statusRaw === 'rejected'
+      ? statusRaw
+      : 'pending'
+  const kindRaw = typeof req.query.kind === 'string' ? req.query.kind : 'all'
+  const kind =
+    kindRaw === 'join' || kindRaw === 'become_admin' || kindRaw === 'all' ? kindRaw : 'all'
+
+  // Workspace admin: members / join applications.
+  if (access.canManageMembers) {
+    res.json({
+      requests: listJoinRequests(workspace.id, { status, kind }),
+      workspaceId: workspace.id,
+    })
+    return
+  }
+
+  // System admin only reviews become_admin when the workspace has no admin yet.
+  // They do not list or handle ordinary join requests.
+  if (isSystemAdmin(req.user) && !access.hasAdmin) {
+    if (kind === 'join') {
+      res.json({ requests: [], workspaceId: workspace.id })
+      return
+    }
+    res.json({
+      requests: listJoinRequests(workspace.id, {
+        status,
+        kind: kind === 'all' ? 'become_admin' : kind,
+      }),
+      workspaceId: workspace.id,
+    })
+    return
+  }
+
+  res.status(403).json({ error: 'FORBIDDEN' })
+})
+
+workspacesRouter.post('/:id/join-requests/:rid/approve', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  const pending = listJoinRequests(workspace.id, { status: 'pending' }).find(
+    (r) => r.id === req.params.rid,
+  )
+  if (!pending) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (pending.kind === 'become_admin') {
+    // Platform duty only — not a workspace-admin action.
+    if (!isSystemAdmin(req.user)) {
+      res.status(403).json({ error: 'FORBIDDEN' })
+      return
+    }
+    if (workspace.adminIds.length > 0) {
+      res.status(400).json({
+        error: 'has_admin',
+        message: '本区已有工作区管理员，不再审批「成为管理员」申请。',
+      })
+      return
+    }
+  } else if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) {
+    // Join approvals: workspace admin only (system admin does not substitute).
+    return
+  }
+
+  const body = (req.body || {}) as { role?: unknown }
+  const role =
+    pending.kind === 'become_admin'
+      ? 'workspace_admin'
+      : body.role !== undefined
+        ? parseWorkspaceRole(body.role)
+        : 'reader'
+  if (!role) {
+    res.status(400).json({ error: 'invalid_role' })
+    return
+  }
+  try {
+    const result = approveJoinRequest({
+      workspaceId: workspace.id,
+      requestId: req.params.rid,
+      resolvedBy: req.user!.id,
+      role,
+    })
+    // Same settle as appoint-admin: clear the rest of the orphan queue.
+    const settled =
+      pending.kind === 'become_admin'
+        ? settleBecomeAdminRequestsAfterAppoint({
+            workspaceId: workspace.id,
+            appointedUserId: result.request.userId,
+            resolvedBy: req.user?.id || 'system',
+          })
+        : undefined
+    res.json({
+      request: result.request,
+      membership: memberPayload(workspace.id, result.request.userId, result.role),
+      settledRequests: settled,
+    })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'NOT_FOUND') {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    if (code === 'NOT_PENDING') {
+      res.status(409).json({ error: 'not_pending' })
+      return
+    }
+    console.error('[workspaces/join-requests/approve]', err)
+    res.status(500).json({ error: 'approve_failed' })
+  }
+})
+
+workspacesRouter.post('/:id/join-requests/:rid/reject', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  const pending = listJoinRequests(workspace.id, { status: 'pending' }).find(
+    (r) => r.id === req.params.rid,
+  )
+  if (!pending) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (pending.kind === 'become_admin') {
+    if (!isSystemAdmin(req.user)) {
+      res.status(403).json({ error: 'FORBIDDEN' })
+      return
+    }
+  } else if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) {
+    return
+  }
+  try {
+    const request = rejectJoinRequest({
+      workspaceId: workspace.id,
+      requestId: req.params.rid,
+      resolvedBy: req.user!.id,
+    })
+    res.json({ request })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'NOT_FOUND') {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    if (code === 'NOT_PENDING') {
+      res.status(409).json({ error: 'not_pending' })
+      return
+    }
+    console.error('[workspaces/join-requests/reject]', err)
+    res.status(500).json({ error: 'reject_failed' })
   }
 })

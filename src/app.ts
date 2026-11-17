@@ -5,12 +5,18 @@ import multer from 'multer'
 import { attachUser, enforceLogin } from './auth/middleware.js'
 import { resolveAuthMode } from './auth/authService.js'
 import { resolveViewerWatermarkLabel } from './auth/watermarkLabel.js'
+import {
+  canManageAnyWorkspace,
+  getWorkspaceAccess,
+  isSystemAdmin,
+} from './auth/workspaceAccess.js'
 import { config } from './config.js'
 import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
 import { settingsRouter } from './http/settingsRouter.js'
 import { workspacesRouter } from './http/workspacesRouter.js'
+import { findPendingJoinRequest } from './storage/membershipStore.js'
 import { getSettingsResponse } from './storage/settingsStore.js'
 import { listWorkspaces } from './storage/workspaceStore.js'
 
@@ -41,6 +47,32 @@ export function createApp() {
   base.get('/api/config', (req, res) => {
     const { settings, effective } = getSettingsResponse()
     const authMode = resolveAuthMode()
+    const workspaces = listWorkspaces().map((ws) => {
+      const access = getWorkspaceAccess(req.user, ws.id)
+      const pendingJoin =
+        req.user && access.canApply
+          ? findPendingJoinRequest(ws.id, req.user.id, 'join')
+          : null
+      const pendingAdmin =
+        req.user && access.canApplyAdmin
+          ? findPendingJoinRequest(ws.id, req.user.id, 'become_admin')
+          : null
+      const { adminIds: _a, readerIds: _r, ...publicWs } = ws
+      return {
+        ...publicWs,
+        myRole: access.myRole,
+        canRead: access.canRead,
+        canWrite: access.canWrite,
+        canManageMembers: access.canManageMembers,
+        hasAdmin: access.hasAdmin,
+        canApply: access.canApply,
+        canApplyAdmin: access.canApplyAdmin,
+        joinRequestPending: Boolean(pendingJoin),
+        adminRequestPending: Boolean(pendingAdmin),
+        adminCount: ws.adminIds.length,
+        readerCount: ws.readerIds.length,
+      }
+    })
     res.json({
       watermarkLabel: resolveViewerWatermarkLabel(effective.watermarkLabel, {
         mode: authMode,
@@ -51,8 +83,9 @@ export function createApp() {
       settings,
       effective,
       authMode,
-      // Discoverable now; membership / apply comes later.
-      workspaces: listWorkspaces(),
+      isSystemAdmin: isSystemAdmin(req.user),
+      canManageAnyWorkspace: canManageAnyWorkspace(req.user),
+      workspaces,
     })
   })
 
@@ -68,7 +101,12 @@ export function createApp() {
   base.use('/api/files', filesRouter)
   base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
   base.use('/vendor/cropperjs', express.static(cropperDir, { maxAge: '7d', fallthrough: false }))
-  base.use(express.static(publicDir))
+
+  function withPublicPath(p: string): string {
+    const prefix = config.publicPathPrefix
+    const pathPart = p.startsWith('/') ? p : `/${p}`
+    return prefix ? `${prefix}${pathPart}` : pathPart
+  }
 
   base.get('/', (_req, res) => {
     res.sendFile(path.join(publicDir, 'index.html'))
@@ -78,9 +116,33 @@ export function createApp() {
     res.sendFile(path.join(publicDir, 'admin.html'))
   })
 
-  base.get(['/settings', '/settings.html'], (_req, res) => {
+  base.get(['/me', '/me.html'], (_req, res) => {
+    res.sendFile(path.join(publicDir, 'me.html'))
+  })
+
+  // System settings: system admin only (open mode counts as admin).
+  base.get(['/settings', '/settings.html'], (req, res) => {
+    if (!isSystemAdmin(req.user)) {
+      res.redirect(302, withPublicPath('/'))
+      return
+    }
     res.sendFile(path.join(publicDir, 'settings.html'))
   })
+
+  // Block direct static fetch of settings.html for non-admins.
+  base.use((req, res, next) => {
+    const p = (req.path || '').replace(/\/+$/, '') || '/'
+    if (
+      (p === '/settings.html' || p === '/settings') &&
+      !isSystemAdmin(req.user)
+    ) {
+      res.redirect(302, withPublicPath('/'))
+      return
+    }
+    next()
+  })
+
+  base.use(express.static(publicDir))
 
   // Listen at root so a reverse proxy can strip PUBLIC_PATH_PREFIX.
   // Dual-mount under the prefix for preserve-prefix proxies.

@@ -15,6 +15,8 @@ export function publicPrefix() {
     '/admin',
     '/settings.html',
     '/settings',
+    '/me.html',
+    '/me',
     '/login.html',
     '/login',
   ]
@@ -83,19 +85,43 @@ export function setCurrentWorkspaceId(id) {
   return next
 }
 
+/** @type {object[]|null} */
+let cachedWorkspaces = null
+
 export async function listWorkspaces(opts = {}) {
   const params = new URLSearchParams()
   if (opts.includeArchived) params.set('includeArchived', '1')
   const qs = params.toString()
-  const res = await fetch(workspacesApiUrl(qs ? `?${qs}` : ''))
+  const res = await fetch(workspacesApiUrl(qs ? `?${qs}` : ''), {
+    credentials: 'same-origin',
+  })
   if (!res.ok) throw new Error('workspaces_list_failed')
   const data = await res.json()
-  return data.workspaces || []
+  const workspaces = data.workspaces || []
+  if (!opts.includeArchived) cachedWorkspaces = workspaces
+  return workspaces
+}
+
+/** @returns {object|null} */
+export function getCachedWorkspace(id) {
+  const key = String(id || getCurrentWorkspaceId())
+  return (cachedWorkspaces || []).find((w) => w.id === key) || null
+}
+
+export function workspaceHasRead(ws) {
+  if (!ws) return false
+  return Boolean(ws.canRead)
+}
+
+export function workspaceHasWrite(ws) {
+  if (!ws) return false
+  return Boolean(ws.canWrite)
 }
 
 export async function createWorkspace({ name, sort }) {
   const res = await fetch(workspacesApiUrl(''), {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, sort }),
   })
@@ -107,6 +133,7 @@ export async function createWorkspace({ name, sort }) {
 export async function patchWorkspace(id, patch) {
   const res = await fetch(workspacesApiUrl(`/${id}`), {
     method: 'PATCH',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   })
@@ -116,10 +143,360 @@ export async function patchWorkspace(id, patch) {
 }
 
 /**
+ * System admin only: appoint the first workspace admin on an orphan workspace.
+ * @param {string} workspaceId
+ * @param {string} userId
+ */
+export async function appointWorkspaceAdmin(workspaceId, userId) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/appoint-admin`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'appoint_failed')
+  return data
+}
+
+/** @param {'join'|'become_admin'} [kind] */
+export async function applyToWorkspace(workspaceId, kind = 'join') {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/join-requests`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'join_request_failed')
+  return data.request
+}
+
+export async function applyToBecomeWorkspaceAdmin(workspaceId) {
+  return applyToWorkspace(workspaceId, 'become_admin')
+}
+
+export async function listWorkspaceMembers(workspaceId) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/members`), {
+    credentials: 'same-origin',
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'members_list_failed')
+  return data.members || []
+}
+
+export async function addWorkspaceMember(workspaceId, { userId, role = 'reader' }) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/members`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, role }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'member_add_failed')
+  return data.membership
+}
+
+export async function patchWorkspaceMember(workspaceId, userId, patch) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/members/${encodeURIComponent(userId)}`), {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(workspaceMemberErrorMessage(data) || data.error || 'member_patch_failed')
+  return data.membership
+}
+
+export async function removeWorkspaceMember(workspaceId, userId) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/members/${encodeURIComponent(userId)}`), {
+    method: 'DELETE',
+    credentials: 'same-origin',
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.message || data.error || 'member_remove_failed')
+  }
+}
+
+/** Map membership / resign API errors to readable Chinese. */
+export function workspaceMemberErrorMessage(errOrData) {
+  const raw =
+    (errOrData && typeof errOrData === 'object'
+      ? errOrData.message || errOrData.error || errOrData.code
+      : errOrData) || ''
+  const code = String(raw)
+  if (code.includes('last_workspace_admin') || code.includes('最后一名')) {
+    return (
+      errOrData?.message ||
+      '不能卸任或移除最后一名工作区管理员。请先指定其他管理员；若无人接任，需由他人申请「成为工作区管理员」并由系统管理员审批。'
+    )
+  }
+  if (code.includes('not_workspace_admin')) return '只有本区工作区管理员可以卸任。'
+  if (code.includes('resign_unavailable')) return '当前登录模式无法识别个人身份，不能卸任。'
+  if (code.includes('AUTH_REQUIRED')) return '请先登录。'
+  if (code.includes('FORBIDDEN')) return '没有权限执行该操作。'
+  return String(raw || '操作失败')
+}
+
+/**
+ * Step down as workspace admin.
+ * @param {string} workspaceId
+ * @param {'reader'|'leave'} [keepAs]
+ */
+export async function resignWorkspaceAdmin(workspaceId, keepAs = 'reader') {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/resign`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keepAs }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(workspaceMemberErrorMessage(data))
+  return data
+}
+
+export async function listJoinRequests(workspaceId, status = 'pending', kind = 'all') {
+  const params = new URLSearchParams()
+  if (status) params.set('status', status)
+  if (kind && kind !== 'all') params.set('kind', kind)
+  const qs = params.toString()
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/join-requests${qs ? `?${qs}` : ''}`), {
+    credentials: 'same-origin',
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'join_requests_failed')
+  return data.requests || []
+}
+
+export async function approveJoinRequest(workspaceId, requestId, role = 'reader') {
+  const res = await fetch(
+    workspacesApiUrl(`/${workspaceId}/join-requests/${encodeURIComponent(requestId)}/approve`),
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    },
+  )
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'approve_failed')
+  return data
+}
+
+export async function rejectJoinRequest(workspaceId, requestId) {
+  const res = await fetch(
+    workspacesApiUrl(`/${workspaceId}/join-requests/${encodeURIComponent(requestId)}/reject`),
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+  )
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'reject_failed')
+  return data.request
+}
+
+/**
+ * Primary nav「工作区管理」：仅对至少管理一个工作区的人显示（open 模式始终显示）。
+ * 系统管理员若不在任何区的 adminIds，不显示该入口（平台事务走「系统设置」）。
+ */
+export function applyAdminNavVisibility(canManageWorkspace) {
+  const links = document.querySelectorAll('.nav a[href*="admin"]')
+  for (const a of links) {
+    a.hidden = !canManageWorkspace
+    if (!a.hidden) {
+      const badge = a.querySelector('.nav-attention')
+      // Keep label; re-attach badge after textContent wipe.
+      const label = document.createTextNode('工作区管理')
+      a.replaceChildren(label)
+      if (badge) a.appendChild(badge)
+    }
+  }
+}
+
+/**
+ * Apply topbar / ⋯ menu visibility from /api/auth/status.
+ * Hide what the current principal cannot use — no greyed dead ends.
+ */
+export function applyMenuVisibility(status) {
+  const open = status?.mode === 'open'
+  const signedIn = Boolean(open || status?.user)
+  const sysAdmin = Boolean(open || status?.isSystemAdmin)
+  const wsAdmin = Boolean(open || status?.canManageAnyWorkspace)
+
+  applyAdminNavVisibility(wsAdmin)
+
+  for (const el of document.querySelectorAll('[data-nav="me"]')) {
+    el.hidden = !signedIn
+  }
+  for (const el of document.querySelectorAll('[data-nav="settings"]')) {
+    el.hidden = !sysAdmin
+  }
+  for (const el of document.querySelectorAll('[data-menu="logout"]')) {
+    el.hidden = !signedIn || open
+  }
+  for (const el of document.querySelectorAll('[data-menu-group="dev"]')) {
+    el.hidden = !(signedIn && status?.devLoginEnabled)
+  }
+}
+
+/** Running totals for primary-nav badge bubbling (角标冒泡). */
+let meAttentionCount = 0
+let adminAttentionCount = 0
+let settingsAttentionCount = 0
+
+function setAttentionBadge(el, count, ariaLabel) {
+  if (!el || el.hidden) {
+    el?.querySelector?.('.nav-attention')?.remove()
+    return
+  }
+  const n = Math.max(0, Number(count) || 0)
+  let badge = el.querySelector('.nav-attention')
+  if (n <= 0) {
+    badge?.remove()
+    return
+  }
+  if (!badge) {
+    badge = document.createElement('span')
+    badge.className = 'nav-attention'
+    el.appendChild(badge)
+  }
+  badge.setAttribute('aria-label', ariaLabel || `${n} 条提醒`)
+  badge.textContent = n > 9 ? '9+' : String(n)
+}
+
+/** Pending count badge on「工作区管理」nav — only when > 0. */
+export function setAdminNavAttention(count) {
+  adminAttentionCount = Math.max(0, Number(count) || 0)
+  for (const a of document.querySelectorAll('.nav a[href*="admin"]')) {
+    setAttentionBadge(a, adminAttentionCount, `${adminAttentionCount} 条待审加入`)
+  }
+}
+
+/** Attention on 主导航「我的」— pending + unseen approve/reject outcomes. */
+export function setMeNavAttention(count) {
+  meAttentionCount = Math.max(0, Number(count) || 0)
+  for (const a of document.querySelectorAll('[data-nav="me"]')) {
+    setAttentionBadge(a, meAttentionCount, `${meAttentionCount} 条与我有关的提醒`)
+  }
+}
+
+/** Attention on 主导航「系统设置」— orphan become_admin pending. */
+export function setSettingsNavAttention(count) {
+  settingsAttentionCount = Math.max(0, Number(count) || 0)
+  for (const a of document.querySelectorAll('[data-nav="settings"]')) {
+    setAttentionBadge(a, settingsAttentionCount, `${settingsAttentionCount} 条成为管理员待审`)
+  }
+}
+
+export function refreshMeNavAttentionFromStatus(status) {
+  const n = Number(status?.meAttention?.total) || 0
+  setMeNavAttention(n)
+  return n
+}
+
+export function refreshSettingsNavAttentionFromStatus(status) {
+  const sysAdmin = Boolean(status?.mode === 'open' || status?.isSystemAdmin)
+  if (!sysAdmin) {
+    setSettingsNavAttention(0)
+    return 0
+  }
+  const n = Number(status?.settingsAttention?.total) || 0
+  setSettingsNavAttention(n)
+  return n
+}
+
+export async function refreshMeNavAttention() {
+  try {
+    const status = await fetchAuthStatus()
+    return refreshMeNavAttentionFromStatus(status)
+  } catch {
+    setMeNavAttention(0)
+    return 0
+  }
+}
+
+export async function markMyRequestsSeen() {
+  const res = await fetch(authApiUrl('/me/requests/seen'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'mark_seen_failed')
+  setMeNavAttention(Number(data.meAttention?.total) || 0)
+  return data
+}
+
+/** Top-nav badge from /api/auth/status (sums all managed workspaces). */
+export function refreshAdminNavAttentionFromStatus(status) {
+  if (!(status?.mode === 'open' || status?.canManageAnyWorkspace)) {
+    setAdminNavAttention(0)
+    return 0
+  }
+  const n = Number(status?.adminAttention?.total) || 0
+  setAdminNavAttention(n)
+  return n
+}
+
+/**
+ * Refresh「工作区管理」badge across all managed workspaces (not only current).
+ * Prefer status when available; falls back to summing listWorkspaces().joinPendingCount.
+ */
+export async function refreshAdminNavAttention() {
+  try {
+    const status = await fetchAuthStatus().catch(() => null)
+    if (status && (status.mode === 'open' || status.canManageAnyWorkspace)) {
+      return refreshAdminNavAttentionFromStatus(status)
+    }
+    if (status && !(status.mode === 'open' || status.canManageAnyWorkspace)) {
+      setAdminNavAttention(0)
+      return 0
+    }
+    const workspaces = await listWorkspaces().catch(() => [])
+    const n = workspaces.reduce(
+      (sum, ws) => sum + (ws.canManageMembers ? Number(ws.joinPendingCount) || 0 : 0),
+      0,
+    )
+    setAdminNavAttention(n)
+    return n
+  } catch {
+    setAdminNavAttention(0)
+    return 0
+  }
+}
+
+/** Transient status line — clears itself so it does not compete for attention. */
+export function flashStatus(el, text, isError = false, ms = 3200) {
+  if (!el) return
+  el.textContent = text || ''
+  el.classList.toggle('is-error', !!isError)
+  const token = String(Date.now())
+  el.dataset.flashToken = token
+  if (!text) return
+  window.setTimeout(() => {
+    if (el.dataset.flashToken !== token) return
+    el.textContent = ''
+    el.classList.remove('is-error')
+  }, ms)
+}
+
+/**
  * Topbar workspace switcher (single context).
- * @param {{ onChange?: (workspaceId: string) => void }} [opts]
+ * @param {{ onChange?: (workspaceId: string, workspace?: object) => void }} [opts]
  */
 export function mountWorkspaceSwitcher(opts = {}) {
+  // 我的 / 系统设置 are account & platform surfaces, not a single-workspace task.
+  if (isAccountOrSettingsPath()) {
+    return listWorkspaces()
+      .then(() => getCurrentWorkspaceId())
+      .catch(() => getCurrentWorkspaceId())
+  }
   const topbar = document.querySelector('.topbar')
   if (!topbar) return Promise.resolve(getCurrentWorkspaceId())
 
@@ -147,8 +524,10 @@ export function mountWorkspaceSwitcher(opts = {}) {
     select.dataset.bound = '1'
     select.addEventListener('change', () => {
       const id = setCurrentWorkspaceId(select.value)
+      const ws = getCachedWorkspace(id)
+      refreshAdminNavAttention().catch(() => {})
       const handler = host._onWorkspaceChange
-      if (typeof handler === 'function') handler(id)
+      if (typeof handler === 'function') handler(id, ws)
     })
   }
   if (typeof opts.onChange === 'function') host._onWorkspaceChange = opts.onChange
@@ -158,10 +537,12 @@ export function mountWorkspaceSwitcher(opts = {}) {
     try {
       workspaces = await listWorkspaces()
     } catch {
-      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区' }]
+      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区', canRead: true }]
+      cachedWorkspaces = workspaces
     }
     if (!workspaces.length) {
-      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区' }]
+      workspaces = [{ id: DEFAULT_WORKSPACE_ID, name: '默认工作区', canRead: true }]
+      cachedWorkspaces = workspaces
     }
     let current = getCurrentWorkspaceId()
     if (!workspaces.some((w) => w.id === current)) {
@@ -171,15 +552,30 @@ export function mountWorkspaceSwitcher(opts = {}) {
       setCurrentWorkspaceId(current)
     }
     select.replaceChildren()
+    let pendingElsewhere = 0
     for (const ws of workspaces) {
       const opt = document.createElement('option')
       opt.value = ws.id
-      opt.textContent = ws.name
+      const locked = ws.canRead === false
+      const pending = ws.canManageMembers ? Number(ws.joinPendingCount) || 0 : 0
+      if (pending && ws.id !== current) pendingElsewhere += pending
+      let label = locked ? `${ws.name}（无权限）` : ws.name
+      if (pending > 0) label = `${label} · 待审 ${pending}`
+      opt.textContent = label
       if (ws.id === current) opt.selected = true
       select.appendChild(opt)
     }
-    // Hide chrome when only one workspace (still keeps context wired).
-    host.hidden = workspaces.length <= 1
+    // Always show when >1; also show when any locked so users can discover.
+    // Keep visible with a single workspace if it has pending (path still needs the cue).
+    const anyPending = workspaces.some(
+      (ws) => ws.canManageMembers && (Number(ws.joinPendingCount) || 0) > 0,
+    )
+    host.hidden = workspaces.length <= 1 && !anyPending
+    select.title =
+      pendingElsewhere > 0
+        ? `另有 ${pendingElsewhere} 条待审在其他工作区`
+        : '切换工作区'
+    refreshAdminNavAttention().catch(() => {})
     return current
   }
 
@@ -195,12 +591,12 @@ export async function fetchAuthStatus() {
   return res.json()
 }
 
-/** Dev-only personas when AUTH_DEV_LOGIN=1. */
+/** Dev-only personas when AUTH_DEV_LOGIN=1. Workspace roles granted in settings UI. */
 export const DEV_LOGIN_ROLES = [
-  { id: 'admin', label: '管理员' },
-  { id: 'doc_admin', label: '文控' },
-  { id: 'reader', label: '读者' },
-  { id: 'auditor', label: '审计' },
+  { id: 'admin', label: '系统管理员' },
+  { id: 'a', label: '测试用户 A' },
+  { id: 'b', label: '测试用户 B' },
+  { id: 'c', label: '测试用户 C' },
 ]
 
 /** Switch / create a test session. Requires AUTH_DEV_LOGIN. */
@@ -231,6 +627,10 @@ export function href(path) {
   return `${p}${path}` || '/'
 }
 
+function isAccountOrSettingsPath(path = location.pathname) {
+  return /\/(me|me\.html|settings|settings\.html)\/?$/.test(String(path || '').split('?')[0])
+}
+
 export function formatSize(n) {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
@@ -251,9 +651,9 @@ export async function listFiles(opts = {}) {
   if (opts.trash === true) params.set('trash', '1')
   else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
-  const res = await fetch(apiUrl(qs ? `?${qs}` : ''))
-  if (!res.ok) throw new Error('list_failed')
-  const data = await res.json()
+  const res = await fetch(apiUrl(qs ? `?${qs}` : ''), { credentials: 'same-origin' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'list_failed')
   return data.files || []
 }
 
@@ -265,9 +665,9 @@ export async function listFolders(opts = {}) {
   if (opts.trash === true) params.set('trash', '1')
   else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
-  const res = await fetch(foldersApiUrl(qs ? `?${qs}` : ''))
-  if (!res.ok) throw new Error('folders_list_failed')
-  const data = await res.json()
+  const res = await fetch(foldersApiUrl(qs ? `?${qs}` : ''), { credentials: 'same-origin' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'folders_list_failed')
   return data.folders || []
 }
 
@@ -570,7 +970,7 @@ export function exportLogoDataUrl(cropper, size = LOGO_EXPORT_SIZE) {
 /**
  * Apply brand title / logo to the topbar and document title.
  * @param {{ brand?: { title?: string, logoUrl?: string } } | { title?: string, logoUrl?: string }} settingsOrCfg
- * @param {'阅读'|'管理'|string} [pageLabel]
+ * @param {'阅读'|'工作区管理'|'系统设置'|'我的'|string} [pageLabel]
  */
 export function applyBrand(settingsOrCfg, pageLabel) {
   const brand = settingsOrCfg?.brand || settingsOrCfg || {}
@@ -609,8 +1009,7 @@ export function applyBrand(settingsOrCfg, pageLabel) {
 }
 
 /**
- * Top-right system menu: settings, about, future items.
- * Replaces `.topbar-note` when present. Not primary nav — keep it quiet.
+ * Top-right overflow: 关于 / 退出 / 开发切换（主导航之外）。
  * @param {{ pageLabel?: string }} [opts]
  */
 export function mountSystemMenu(opts = {}) {
@@ -621,9 +1020,8 @@ export function mountSystemMenu(opts = {}) {
   host.className = 'system-menu'
   host.dataset.systemMenu = '1'
   host.innerHTML = `
-    <button type="button" class="system-menu-btn" aria-haspopup="menu" aria-expanded="false" title="系统" aria-label="系统">⋯</button>
+    <button type="button" class="system-menu-btn" aria-haspopup="menu" aria-expanded="false" title="更多" aria-label="更多">⋯</button>
     <div class="system-menu-panel" role="menu" hidden>
-      <a class="system-menu-item" role="menuitem" data-nav="settings" href="#">设置</a>
       <button type="button" class="system-menu-item" role="menuitem" data-action="about">关于</button>
     </div>`
 
@@ -633,8 +1031,6 @@ export function mountSystemMenu(opts = {}) {
 
   const btn = host.querySelector('.system-menu-btn')
   const panel = host.querySelector('.system-menu-panel')
-  const settingsLink = host.querySelector('[data-nav="settings"]')
-  settingsLink.href = href('/settings')
 
   function closeMenu() {
     panel.hidden = true
@@ -729,6 +1125,10 @@ export function mountSystemMenu(opts = {}) {
     .then((status) => {
       const note = document.createElement('div')
       note.className = 'topbar-auth'
+      applyMenuVisibility(status)
+      refreshMeNavAttentionFromStatus(status)
+      refreshSettingsNavAttentionFromStatus(status)
+      refreshAdminNavAttentionFromStatus(status)
       if (status.mode === 'open') {
         note.textContent = '开放访问'
       } else if (status.user) {
@@ -736,19 +1136,21 @@ export function mountSystemMenu(opts = {}) {
         if (status.devLoginEnabled) {
           const label = document.createElement('div')
           label.className = 'system-menu-label'
+          label.dataset.menuGroup = 'dev'
           label.textContent = '切换测试账号'
           panel.appendChild(label)
-          const currentRole = status.user.role || ''
+          const currentPersona = status.devPersona || ''
           for (const role of DEV_LOGIN_ROLES) {
             const item = document.createElement('button')
             item.type = 'button'
             item.className = 'system-menu-item'
             item.setAttribute('role', 'menuitem')
             item.dataset.action = 'dev-switch'
+            item.dataset.menuGroup = 'dev'
             item.dataset.role = role.id
             item.textContent =
-              role.id === currentRole ? `${role.label} · 当前` : role.label
-            if (role.id === currentRole) item.disabled = true
+              role.id === currentPersona ? `${role.label} · 当前` : role.label
+            if (role.id === currentPersona) item.disabled = true
             item.addEventListener('click', async () => {
               closeMenu()
               try {
@@ -766,6 +1168,7 @@ export function mountSystemMenu(opts = {}) {
         logoutItem.className = 'system-menu-item'
         logoutItem.setAttribute('role', 'menuitem')
         logoutItem.dataset.action = 'logout'
+        logoutItem.dataset.menu = 'logout'
         logoutItem.textContent = '退出登录'
         panel.appendChild(logoutItem)
         logoutItem.addEventListener('click', async () => {
@@ -780,11 +1183,13 @@ export function mountSystemMenu(opts = {}) {
           }
           location.replace(href('/login'))
         })
+        applyMenuVisibility(status)
       } else {
         note.innerHTML = `<a href="${href('/login')}">登录</a>`
         if (status.devLoginEnabled) {
           note.innerHTML += ` · <a href="${href('/login')}">测试账号</a>`
         }
+        applyMenuVisibility(status)
       }
       host.before(note)
     })

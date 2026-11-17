@@ -12,7 +12,9 @@
         <div class="brand"><span class="brand-text">waxfolio</span></div>
         <nav class="nav" aria-label="主导航">
           <a class="active" href="./">阅读</a>
-          <a href="./admin">管理</a>
+          <a href="./admin" hidden>工作区管理</a>
+          <a href="./me" data-nav="me" hidden>我的</a>
+          <a href="./settings" data-nav="settings" hidden>系统设置</a>
         </nav>
         <div class="topbar-spacer"></div>
         <div class="topbar-note" hidden></div>
@@ -30,7 +32,17 @@
               <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
             </label>
             <ul class="tree-root" id="treeRoot"></ul>
-            <div class="sidebar-empty" id="treeEmpty" hidden>还没有文件。去「管理」上传第一份 PDF。</div>
+            <div class="sidebar-empty" id="treeEmpty" hidden>还没有文件。有管理权限时可在「工作区管理」上传。</div>
+            <div class="workspace-gate" id="workspaceGate" hidden>
+              <p class="workspace-gate-title" id="workspaceGateTitle">无访问权限</p>
+              <p class="workspace-gate-text" id="workspaceGateText">当前工作区未授权阅读。</p>
+              <button type="button" class="btn btn-primary" id="workspaceApplyAdminBtn" hidden>
+                申请成为工作区管理员
+              </button>
+              <button type="button" class="btn btn-primary" id="workspaceApplyBtn" hidden>
+                申请加入
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -40,13 +52,13 @@
             <span class="meta" id="docMeta"></span>
             <div class="topbar-spacer"></div>
             <button type="button" class="btn btn-ghost" id="closeBtn" hidden>关闭</button>
-            <button type="button" class="btn btn-ghost" id="openAdmin" hidden>去上传</button>
+            <button type="button" class="btn btn-ghost" id="openAdmin" hidden>工作区管理</button>
           </div>
           <div class="main-stage">
             <div class="desert" id="desert">
               <div id="desertArt"></div>
               <h2>您已来到知识荒漠区</h2>
-              <p>这里还没有打开任何现行文件。从左侧选一份，或先去管理页种下一棵文档树。</p>
+              <p>这里还没有打开任何现行文件。从左侧选一份，或到「工作区管理」上传第一份 PDF。</p>
               <button type="button" class="btn btn-accent" id="desertCta">回到目录</button>
             </div>
             <div class="viewer-wrap" id="viewerWrap">
@@ -63,24 +75,36 @@
         FILE_ICO,
         FOLDER_ICO,
         applyBrand,
+        applyToBecomeWorkspaceAdmin,
+        applyToWorkspace,
         buildFolderTree,
         clearPdfPages,
         contentUrl,
         fetchPublicConfig,
         formatSize,
+        getCachedWorkspace,
+        getCurrentWorkspaceId,
         getFile,
         href,
         listFiles,
         listFolders,
+        listWorkspaces,
         mountSystemMenu,
         mountWorkspaceSwitcher,
         renderPdfPages,
         setCurrentWorkspaceId,
+        workspaceHasRead,
+        workspaceHasWrite,
       } from './assets/app.js'
 
       const els = {
         treeRoot: document.getElementById('treeRoot'),
         treeEmpty: document.getElementById('treeEmpty'),
+        workspaceGate: document.getElementById('workspaceGate'),
+        workspaceGateTitle: document.getElementById('workspaceGateTitle'),
+        workspaceGateText: document.getElementById('workspaceGateText'),
+        workspaceApplyBtn: document.getElementById('workspaceApplyBtn'),
+        workspaceApplyAdminBtn: document.getElementById('workspaceApplyAdminBtn'),
         desert: document.getElementById('desert'),
         desertArt: document.getElementById('desertArt'),
         desertCta: document.getElementById('desertCta'),
@@ -188,10 +212,13 @@
 
         const hasContent =
           tree.folders.length > 0 || tree.unfiled.length > 0 || folders.length > 0
-        els.openAdmin.hidden = files.length > 0
+        const canWrite = workspaceHasWrite(getCachedWorkspace(getCurrentWorkspaceId()))
+        els.openAdmin.hidden = !(canWrite && files.length === 0)
         if (files.length === 0 && folders.length === 0) {
           els.treeEmpty.hidden = false
-          els.treeEmpty.textContent = '还没有文件。去「管理」上传第一份 PDF。'
+          els.treeEmpty.textContent = canWrite
+            ? '还没有文件。可在「工作区管理」上传第一份 PDF。'
+            : '还没有文件。'
         } else if (files.length > 0 && shown.length === 0) {
           els.treeEmpty.hidden = false
           els.treeEmpty.textContent = '没有匹配的文件。'
@@ -246,7 +273,54 @@
         }
       }
 
+      function showWorkspaceGate(ws) {
+        const locked = !workspaceHasRead(ws)
+        els.workspaceGate.hidden = !locked
+        els.treeRoot.hidden = locked
+        els.treeEmpty.hidden = true
+        els.sideSearch.disabled = locked
+        els.refreshBtn.disabled = locked
+        els.openAdmin.hidden = true
+        if (!locked) {
+          els.workspaceGate.classList.remove('is-pending')
+          els.workspaceApplyBtn.hidden = true
+          els.workspaceApplyAdminBtn.hidden = true
+          return false
+        }
+        showDesert(true)
+        files = []
+        folders = []
+        const pendingJoin = Boolean(ws?.joinRequestPending)
+        const pendingAdmin = Boolean(ws?.adminRequestPending)
+        els.workspaceGate.classList.toggle('is-pending', pendingJoin || pendingAdmin)
+        if (!ws?.hasAdmin) {
+          els.workspaceGateTitle.textContent = pendingAdmin
+            ? '申请已提交'
+            : '工作区尚无管理员'
+          els.workspaceGateText.textContent = pendingAdmin
+            ? '等待系统管理员在「系统设置」中审批你成为工作区管理员。'
+            : '加入须由工作区管理员审批。当前无人任职，请先申请成为工作区管理员。'
+          els.workspaceApplyBtn.hidden = true
+          els.workspaceApplyAdminBtn.hidden = pendingAdmin || !ws?.canApplyAdmin
+          els.workspaceApplyAdminBtn.disabled = false
+          els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
+        } else {
+          els.workspaceGateTitle.textContent = pendingJoin ? '申请已提交' : '无访问权限'
+          els.workspaceGateText.textContent = pendingJoin
+            ? '等待该工作区管理员审批你的加入申请。'
+            : '你可以看到此工作区，但尚未获得阅读权限。'
+          els.workspaceApplyAdminBtn.hidden = true
+          els.workspaceApplyBtn.hidden = pendingJoin || !ws?.canApply
+          els.workspaceApplyBtn.disabled = false
+          els.workspaceApplyBtn.textContent = '申请加入'
+        }
+        return true
+      }
+
       async function refresh() {
+        await listWorkspaces().catch(() => [])
+        const ws = getCachedWorkspace(getCurrentWorkspaceId())
+        if (showWorkspaceGate(ws)) return
         ;[folders, files] = await Promise.all([listFolders(), listFiles()])
         renderTree()
         if (selectedId) {
@@ -280,6 +354,36 @@
 
       els.openAdmin.addEventListener('click', () => {
         location.href = href('/admin')
+      })
+
+      els.workspaceApplyBtn.addEventListener('click', async () => {
+        const wsId = getCurrentWorkspaceId()
+        els.workspaceApplyBtn.disabled = true
+        els.workspaceApplyBtn.textContent = '提交中…'
+        try {
+          await applyToWorkspace(wsId, 'join')
+          await listWorkspaces()
+          showWorkspaceGate(getCachedWorkspace(wsId))
+        } catch (e) {
+          alert(String(e.message || e))
+          els.workspaceApplyBtn.disabled = false
+          els.workspaceApplyBtn.textContent = '申请加入'
+        }
+      })
+
+      els.workspaceApplyAdminBtn.addEventListener('click', async () => {
+        const wsId = getCurrentWorkspaceId()
+        els.workspaceApplyAdminBtn.disabled = true
+        els.workspaceApplyAdminBtn.textContent = '提交中…'
+        try {
+          await applyToBecomeWorkspaceAdmin(wsId)
+          await listWorkspaces()
+          showWorkspaceGate(getCachedWorkspace(wsId))
+        } catch (e) {
+          alert(String(e.message || e))
+          els.workspaceApplyAdminBtn.disabled = false
+          els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
+        }
       })
 
       showDesert(true)

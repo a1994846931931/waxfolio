@@ -1,10 +1,16 @@
 import { resolveAuthMode } from './auth/authService.js'
 import { config, ensureDataDirs } from './config.js'
 import { createApp } from './app.js'
-import { ensureWorkspaces } from './storage/workspaceStore.js'
+import { migrateUserRolesOnly } from './storage/membershipStore.js'
+import {
+  ensureWorkspaces,
+  migratePeopleFromMembershipsFile,
+} from './storage/workspaceStore.js'
 
 ensureDataDirs()
 ensureWorkspaces()
+migratePeopleFromMembershipsFile()
+migrateUserRolesOnly()
 
 const mode = resolveAuthMode()
 if (mode === 'sso' && !config.auth.sessionSecret) {

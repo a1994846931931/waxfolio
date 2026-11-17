@@ -14,6 +14,19 @@ import {
 import type { AuthMode, AuthUser, Role } from './types.js'
 import { getUser, setUserRole, upsertUserOnLogin } from './userStore.js'
 
+export type DevPersona = 'admin' | 'a' | 'b' | 'c'
+
+export function normalizeDevPersona(raw: unknown): DevPersona {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+  // Legacy aliases: old ws_admin / member → A / B
+  if (s === 'a' || s === 'user-a' || s === 'dev-a' || s === 'ws_admin') return 'a'
+  if (s === 'b' || s === 'user-b' || s === 'dev-b' || s === 'member') return 'b'
+  if (s === 'c' || s === 'user-c' || s === 'dev-c') return 'c'
+  return 'admin'
+}
+
 export const OPEN_USER_ID = 'local-open'
 
 export function resolveAuthMode(): AuthMode {
@@ -120,13 +133,26 @@ export function loginFromBridgeToken(token: string): { token: string; user: Auth
   })
 }
 
-export function createDevSession(roleRaw?: string): { token: string; user: AuthUser } {
+/**
+ * Dev personas are bare identities only (no workspace lists auto-granted):
+ * - admin → system admin
+ * - a / b / c → ordinary users for granting workspace roles in UI
+ */
+export function createDevSession(personaRaw?: string): { token: string; user: AuthUser } {
   if (!isDevLoginEnabled()) throw new Error('AUTH_DEV_LOGIN_DISABLED')
-  const role = normalizeRole(roleRaw || 'admin')
+  const persona = normalizeDevPersona(personaRaw)
+  if (persona === 'admin') {
+    return createSessionAndRecordUser({
+      userId: 'dev-admin',
+      displayName: '开发·系统管理员',
+      role: 'admin',
+    })
+  }
+  const label = persona.toUpperCase()
   return createSessionAndRecordUser({
-    userId: `dev-${role}`,
-    displayName: `开发·${role}`,
-    role,
+    userId: `dev-${persona}`,
+    displayName: `测试用户 ${label}`,
+    role: 'user',
   })
 }
 

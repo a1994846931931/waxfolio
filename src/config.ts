@@ -105,7 +105,7 @@ export const config = {
       ? path.resolve(process.env.AUTH_USERS_FILE)
       : path.join(dataDir, 'users.json'),
     sessionsPath: path.join(dataDir, 'sessions.json'),
-    defaultRole: (process.env.AUTH_DEFAULT_ROLE || 'reader').trim() || 'reader',
+    defaultRole: (process.env.AUTH_DEFAULT_ROLE || 'user').trim() || 'user',
   },
 }
 

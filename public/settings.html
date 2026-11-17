@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>设置 · waxfolio</title>
+    <title>系统设置 · waxfolio</title>
     <link rel="stylesheet" href="./assets/app.css" />
   </head>
   <body>
@@ -12,32 +12,27 @@
         <div class="brand"><span class="brand-text">waxfolio</span></div>
         <nav class="nav" aria-label="主导航">
           <a href="./">阅读</a>
-          <a href="./admin">管理</a>
+          <a href="./admin" hidden>工作区管理</a>
+          <a href="./me" data-nav="me" hidden>我的</a>
+          <a class="active" href="./settings" data-nav="settings">系统设置</a>
         </nav>
         <div class="topbar-spacer"></div>
         <div class="topbar-note" hidden></div>
       </header>
 
       <div class="body">
-        <aside class="sidebar" aria-label="设置分组">
+        <aside class="sidebar" aria-label="系统设置分组">
           <div class="sidebar-head">
-            <h2>设置</h2>
+            <h2>系统设置</h2>
           </div>
           <div class="sidebar-scroll">
-            <nav class="settings-nav" aria-label="设置分组">
+            <nav class="settings-nav" aria-label="系统设置分组">
               <button type="button" class="settings-nav-item is-active" data-section="brand">
                 品牌
               </button>
-              <button type="button" class="settings-nav-item" data-section="reader">阅读</button>
-              <button type="button" class="settings-nav-item" data-section="workspaces">工作区</button>
-              <button
-                type="button"
-                class="settings-nav-item is-soon"
-                data-section="users"
-                disabled
-                title="即将推出"
-              >
-                用户<span class="settings-nav-soon">即将</span>
+              <button type="button" class="settings-nav-item" data-section="reader">预览</button>
+              <button type="button" class="settings-nav-item" data-section="workspaces">
+                工作区
               </button>
             </nav>
           </div>
@@ -79,7 +74,7 @@
 
               <div class="settings-section" data-section="reader" hidden>
                 <div class="admin-card">
-                  <h3>阅读</h3>
+                  <h3>预览</h3>
                   <div class="settings-form">
                     <label class="settings-field">
                       <span>水印文字</span>
@@ -103,9 +98,9 @@
                 <div class="admin-card">
                   <h3>工作区</h3>
                   <p class="hint">
-                    工作区是隔离边界（与文件夹不同）。当前可发现、可切换；成员申请与强制鉴权下一步再做。
+                    平台职责：创建与重命名工作区；无主工作区可指定首任管理员或审批「成为工作区管理员」。已有管理员后，成员事务请到「工作区管理」。删除仅为归档（软删除）。
                   </p>
-                  <div class="settings-form" style="margin-top: 12px">
+                  <div class="settings-form" id="workspaceCreateForm" style="margin-top: 12px" hidden>
                     <label class="settings-field">
                       <span>新建工作区</span>
                       <div class="logo-row">
@@ -156,11 +151,15 @@
       import {
         LOGO_EXPORT_SIZE,
         LOGO_SOURCE_MAX_BYTES,
+        appointWorkspaceAdmin,
         applyBrand,
+        approveJoinRequest,
         createWorkspace,
         exportLogoDataUrl,
+        fetchAuthStatus,
         fetchSettings,
         href,
+        listJoinRequests,
         listWorkspaces,
         loadCropper,
         loadImageFromFile,
@@ -168,12 +167,14 @@
         mountWorkspaceSwitcher,
         patchSettings,
         patchWorkspace,
+        rejectJoinRequest,
         resolveLogoSrc,
+        setSettingsNavAttention,
       } from './assets/app.js'
 
       const SECTION_TITLES = {
         brand: '品牌',
-        reader: '阅读',
+        reader: '预览',
         workspaces: '工作区',
       }
 
@@ -195,16 +196,29 @@
         logoResetBtn: document.getElementById('logoResetBtn'),
         workspaceNameInput: document.getElementById('workspaceNameInput'),
         workspaceCreateBtn: document.getElementById('workspaceCreateBtn'),
+        workspaceCreateForm: document.getElementById('workspaceCreateForm'),
         workspaceList: document.getElementById('workspaceList'),
         navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
         sections: [...document.querySelectorAll('.settings-section[data-section]')],
       }
 
-      document.querySelector('a[href="./"]').href = href('/')
-      document.querySelector('a[href="./admin"]').href = href('/admin')
-      mountSystemMenu({ pageLabel: '设置' })
-      mountWorkspaceSwitcher()
+      mountSystemMenu({ pageLabel: '系统设置' })
 
+      let authMeta = { isSystemAdmin: false, mode: 'open' }
+
+      // Client-side guard (server also redirects non-admins).
+      fetchAuthStatus()
+        .then((status) => {
+          const ok = Boolean(status.mode === 'open' || status.isSystemAdmin)
+          if (!ok) {
+            location.replace(href('/'))
+            return
+          }
+          authMeta = { isSystemAdmin: true, mode: status.mode }
+        })
+        .catch(() => {
+          location.replace(href('/'))
+        })
       let activeSection = 'brand'
       let pendingLogo = null
       let logoCleared = false
@@ -215,6 +229,26 @@
       function setSettingsStatus(text, isError) {
         els.settingsStatus.textContent = text || ''
         els.settingsStatus.classList.toggle('is-error', !!isError)
+      }
+
+      /** Keep mid (侧栏工作区) + top (系统设置) badges in sync. */
+      function paintSettingsAttention(count) {
+        const n = Math.max(0, Number(count) || 0)
+        setSettingsNavAttention(n)
+        const wsNav = els.navItems.find((el) => el.dataset.section === 'workspaces')
+        if (!wsNav) return
+        let badge = wsNav.querySelector('.nav-attention')
+        if (n <= 0) {
+          badge?.remove()
+          return
+        }
+        if (!badge) {
+          badge = document.createElement('span')
+          badge.className = 'nav-attention'
+          wsNav.appendChild(badge)
+        }
+        badge.textContent = n > 9 ? '9+' : String(n)
+        badge.setAttribute('aria-label', `${n} 条成为管理员待审`)
       }
 
       function showSection(section, { syncHash = true } = {}) {
@@ -240,36 +274,160 @@
 
       async function loadWorkspaces() {
         const workspaces = await listWorkspaces()
+        els.workspaceCreateForm.hidden = !authMeta.isSystemAdmin && authMeta.mode !== 'open'
         els.workspaceList.replaceChildren()
+
+        const orphanIds = workspaces.filter((ws) => !ws.hasAdmin).map((ws) => ws.id)
+        const pendingByWs = new Map()
+        await Promise.all(
+          orphanIds.map(async (id) => {
+            try {
+              const rows = await listJoinRequests(id, 'pending', 'become_admin')
+              pendingByWs.set(id, rows)
+            } catch {
+              pendingByWs.set(id, [])
+            }
+          }),
+        )
+        const totalPending = [...pendingByWs.values()].reduce((n, rows) => n + rows.length, 0)
+        // Bubble: 侧栏「工作区」→ 主导航「系统设置」
+        paintSettingsAttention(totalPending)
+
         for (const ws of workspaces) {
           const li = document.createElement('li')
-          li.className = 'workspace-admin-item'
+          li.className = 'workspace-admin-item workspace-admin-item-block'
+          const pending = pendingByWs.get(ws.id) || []
+          if (pending.length) li.classList.add('is-attention')
+          const head = document.createElement('div')
+          head.className = 'workspace-admin-head'
           const name = document.createElement('span')
           name.className = 'workspace-admin-name'
           name.textContent = ws.name
           const meta = document.createElement('span')
           meta.className = 'workspace-admin-meta'
-          meta.textContent = ws.id === 'default' ? '默认' : ws.id
-          const renameBtn = document.createElement('button')
-          renameBtn.type = 'button'
-          renameBtn.className = 'btn btn-ghost'
-          renameBtn.textContent = '重命名'
-          renameBtn.addEventListener('click', async () => {
-            const next = prompt('工作区名称', ws.name)
-            if (next == null) return
-            const trimmed = next.trim()
-            if (!trimmed || trimmed === ws.name) return
+          const bits = [
+            ws.id === 'default' ? '默认' : ws.id,
+            `管理员 ${ws.adminCount ?? 0}`,
+            `读者 ${ws.readerCount ?? 0}`,
+          ]
+          if (pending.length) bits.unshift(`${pending.length} 待审`)
+          meta.textContent = bits.join(' · ')
+          head.append(name, meta)
+          li.appendChild(head)
+
+          if (authMeta.isSystemAdmin || authMeta.mode === 'open') {
+            const renameBtn = document.createElement('button')
+            renameBtn.type = 'button'
+            renameBtn.className = 'btn btn-ghost'
+            renameBtn.textContent = '重命名'
+            renameBtn.addEventListener('click', async () => {
+              const next = prompt('工作区名称', ws.name)
+              if (next == null) return
+              const trimmed = next.trim()
+              if (!trimmed || trimmed === ws.name) return
+              try {
+                await patchWorkspace(ws.id, { name: trimmed })
+                setSettingsStatus('已重命名')
+                await loadWorkspaces()
+                await mountWorkspaceSwitcher()
+              } catch (e) {
+                setSettingsStatus(String(e.message || e), true)
+              }
+            })
+            head.appendChild(renameBtn)
+          }
+
+          // Orphan workspace: platform may appoint first admin or review applications.
+          if (!ws.hasAdmin && (authMeta.isSystemAdmin || authMeta.mode === 'open')) {
+            const detail = document.createElement('div')
+            detail.className = 'workspace-member-panel'
+            const appointRow = document.createElement('div')
+            appointRow.className = 'workspace-member-add'
+            const appointInput = document.createElement('input')
+            appointInput.type = 'text'
+            appointInput.placeholder = '用户 id'
+            appointInput.autocomplete = 'off'
+            appointInput.setAttribute('aria-label', `指定 ${ws.name} 的首任管理员`)
+            const appointBtn = document.createElement('button')
+            appointBtn.type = 'button'
+            appointBtn.className = 'btn btn-primary'
+            appointBtn.textContent = '指定管理员'
+            appointBtn.addEventListener('click', async () => {
+              const userId = (appointInput.value || '').trim()
+              if (!userId) {
+                setSettingsStatus('请填写要指定的用户 id', true)
+                return
+              }
+              if (!confirm(`将「${userId}」指定为「${ws.name}」的工作区管理员？`)) return
+              try {
+                await appointWorkspaceAdmin(ws.id, userId)
+                setSettingsStatus(`已指定 ${userId} 为工作区管理员`)
+                await loadWorkspaces()
+                await mountWorkspaceSwitcher()
+              } catch (e) {
+                setSettingsStatus(String(e.message || e), true)
+              }
+            })
+            appointRow.append(appointInput, appointBtn)
+            detail.appendChild(appointRow)
+            if (pending.length) {
+              await renderAdminApplications(detail, ws.id, pending)
+            } else {
+              const tip = document.createElement('p')
+              tip.className = 'hint'
+              tip.textContent = '尚无管理员。可直接指定，或等待他人提交「成为工作区管理员」申请后再批准。'
+              detail.appendChild(tip)
+            }
+            li.appendChild(detail)
+          }
+
+          els.workspaceList.appendChild(li)
+        }
+      }
+
+      async function renderAdminApplications(host, workspaceId, preloaded) {
+        host.replaceChildren()
+        const requests =
+          preloaded ||
+          (await listJoinRequests(workspaceId, 'pending', 'become_admin'))
+        if (!requests.length) return
+        const banner = document.createElement('div')
+        banner.className = 'workspace-request-banner'
+        banner.textContent = `${requests.length} 条「成为工作区管理员」申请`
+        host.appendChild(banner)
+        for (const req of requests) {
+          const row = document.createElement('div')
+          row.className = 'workspace-member-row workspace-member-row-pending'
+          const label = document.createElement('span')
+          label.textContent = `${req.displayName}（${req.userId}）`
+          const approveBtn = document.createElement('button')
+          approveBtn.type = 'button'
+          approveBtn.className = 'btn btn-primary'
+          approveBtn.textContent = '批准'
+          approveBtn.addEventListener('click', async () => {
             try {
-              await patchWorkspace(ws.id, { name: trimmed })
-              setSettingsStatus('已重命名')
+              await approveJoinRequest(workspaceId, req.id, 'workspace_admin')
+              setSettingsStatus(`已批准 ${req.displayName} 为工作区管理员`)
               await loadWorkspaces()
-              await mountWorkspaceSwitcher()
             } catch (e) {
               setSettingsStatus(String(e.message || e), true)
             }
           })
-          li.append(name, meta, renameBtn)
-          els.workspaceList.appendChild(li)
+          const rejectBtn = document.createElement('button')
+          rejectBtn.type = 'button'
+          rejectBtn.className = 'btn btn-ghost'
+          rejectBtn.textContent = '拒绝'
+          rejectBtn.addEventListener('click', async () => {
+            try {
+              await rejectJoinRequest(workspaceId, req.id)
+              setSettingsStatus('已拒绝')
+              await loadWorkspaces()
+            } catch (e) {
+              setSettingsStatus(String(e.message || e), true)
+            }
+          })
+          row.append(label, approveBtn, rejectBtn)
+          host.appendChild(row)
         }
       }
 
@@ -295,7 +453,7 @@
         logoCleared = false
         els.logoFile.value = ''
         showLogoPreview(settings.brand?.logoUrl || '')
-        applyBrand(settings, '设置')
+        applyBrand(settings, '系统设置')
         setSettingsStatus('')
       }
 
@@ -424,7 +582,7 @@
             els.logoFile.value = ''
             showLogoPreview(settings.brand?.logoUrl || '')
             els.settingTitle.value = settings.brand?.title || ''
-            applyBrand(settings, '设置')
+            applyBrand(settings, '系统设置')
           } else if (activeSection === 'reader') {
             els.settingWatermark.value = settings.reader?.watermarkLabel || ''
             els.settingWatermark.placeholder = effective?.watermarkLabel || '内部预览'
@@ -458,9 +616,21 @@
         }
       })
 
-      const hash = (location.hash || '').replace(/^#/, '')
-      if (SECTION_TITLES[hash]) showSection(hash)
-      else showSection('brand')
+      // Follow the badge: pending become_admin → land on 工作区 (unless hash set).
+      fetchAuthStatus()
+        .then((status) => {
+          const pending = Number(status?.settingsAttention?.total) || 0
+          paintSettingsAttention(pending)
+          const hash = (location.hash || '').replace(/^#/, '')
+          if (SECTION_TITLES[hash]) showSection(hash, { syncHash: false })
+          else if (pending > 0) showSection('workspaces')
+          else showSection('brand')
+        })
+        .catch(() => {
+          const hash = (location.hash || '').replace(/^#/, '')
+          if (SECTION_TITLES[hash]) showSection(hash, { syncHash: false })
+          else showSection('brand')
+        })
 
       loadSettingsForm().catch((e) => setSettingsStatus(String(e.message || e), true))
     </script>

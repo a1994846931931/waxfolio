@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { nanoid } from 'nanoid'
+import { denyUnlessWorkspaceAccess } from '../auth/workspaceAccess.js'
 import { config } from '../config.js'
 import {
   getStoredFile,
@@ -53,6 +54,15 @@ filesRouter.get('/', (req, res) => {
       req.query.includeHidden === '1' ||
       req.query.includeHidden === 'true' ||
       req.query.scope === 'admin'
+    const trash =
+      req.query.trash === '1' || req.query.trash === 'true'
+        ? true
+        : req.query.trash === 'all'
+          ? ('all' as const)
+          : false
+    // Hidden / trash listings are admin surfaces — readers only get visible current files.
+    const need = includeHidden || trash ? 'write' : 'read'
+    if (!denyUnlessWorkspaceAccess(req, res, workspaceId, need)) return
     const q = typeof req.query.q === 'string' ? req.query.q : undefined
     let folderId: string | null | undefined
     if (req.query.folderId === '' || req.query.folderId === 'null') {
@@ -60,12 +70,6 @@ filesRouter.get('/', (req, res) => {
     } else if (typeof req.query.folderId === 'string') {
       folderId = req.query.folderId
     }
-    const trash =
-      req.query.trash === '1' || req.query.trash === 'true'
-        ? true
-        : req.query.trash === 'all'
-          ? ('all' as const)
-          : false
     res.json({
       files: listStoredFiles({ includeHidden, q, folderId, trash, workspaceId }),
       workspaceId,
@@ -86,10 +90,17 @@ filesRouter.get('/:id', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
+  if (!denyUnlessWorkspaceAccess(req, res, record.workspaceId, 'read')) return
   res.json({ file: record })
 })
 
 filesRouter.post('/:id/restore', (req, res) => {
+  const existed = getStoredFile(req.params.id)
+  if (!existed) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
   try {
     const file = restoreStored(req.params.id)
     if (!file) {
@@ -105,6 +116,12 @@ filesRouter.post('/:id/restore', (req, res) => {
 
 filesRouter.get('/:id/content', (req, res) => {
   try {
+    const meta = getStoredFile(req.params.id)
+    if (!meta) {
+      res.status(404).json({ error: 'not_found' })
+      return
+    }
+    if (!denyUnlessWorkspaceAccess(req, res, meta.workspaceId, 'read')) return
     const { record, data } = readDecrypted(req.params.id)
     res.setHeader('Content-Type', record.mimeType)
     res.setHeader(
@@ -155,6 +172,7 @@ filesRouter.post(
       }
       throw err
     }
+    if (!denyUnlessWorkspaceAccess(req, res, workspaceId, 'write')) return
 
     const saved = []
     const errors: { name: string; error: string }[] = []
@@ -249,6 +267,13 @@ filesRouter.patch('/:id', (req, res) => {
     return
   }
 
+  const existed = getStoredFile(req.params.id)
+  if (!existed) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
+
   try {
     const updated = patchStoredFile(req.params.id, patch)
     if (!updated) {
@@ -283,6 +308,7 @@ filesRouter.delete('/:id', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
+  if (!denyUnlessWorkspaceAccess(req, res, existed.workspaceId, 'write')) return
   try {
     if (purge) {
       purgeStored(req.params.id)
