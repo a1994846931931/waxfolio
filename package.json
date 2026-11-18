@@ -1,6 +1,6 @@
 {
   "name": "waxfolio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "waxfolio — a sealed reader: self-hosted controlled PDF reading",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "@types/express": "^4.17.21",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.10",
+    "bootstrap-icons": "^1.13.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

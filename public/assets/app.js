@@ -4,7 +4,7 @@
 export const PRODUCT_NAME = 'waxfolio'
 export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.2.0'
+export const APP_VERSION = '0.2.1'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -1450,13 +1450,20 @@ export function buildFolderTree(folders, files) {
   return { folders: walk(null), unfiled }
 }
 
-export const FOLDER_ICO = `<svg class="folder-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.379a1.5 1.5 0 0 1 1.06.44l.622.62H13A1.5 1.5 0 0 1 14.5 4v8A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"/></svg>`
+/** Bootstrap Icons (vendored woff2 in public/assets/fonts). */
+export function bi(name, extraClass = '') {
+  const extra = extraClass ? ` ${extraClass}` : ''
+  return `<i class="bi bi-${name}${extra}" aria-hidden="true"></i>`
+}
 
-export const FILE_ICO = `<svg class="file-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.086a1.5 1.5 0 0 1 1.06.44l2.914 2.914A1.5 1.5 0 0 1 14 4.414V14.5A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1.5v13h8V5H9.5A1.5 1.5 0 0 1 8 3.5V1.5H4.5z"/></svg>`
+export const FOLDER_ICO = bi('folder-fill', 'tree-glyph folder-ico')
+export const FILE_ICO = bi('file-earmark-pdf-fill', 'tree-glyph file-ico')
+export const PLUS_ICO = bi('plus-lg', 'ui-ico')
+export const REFRESH_ICO = bi('arrow-clockwise', 'ui-ico')
 
-export const PLUS_ICO = `<svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 3.5a.5.5 0 0 1 .5.5v3.5H12a.5.5 0 0 1 0 1H8.5V12a.5.5 0 0 1-1 0V8.5H4a.5.5 0 0 1 0-1h3.5V4a.5.5 0 0 1 .5-.5z"/></svg>`
-
-export const REFRESH_ICO = `<svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.5 3.5a.5.5 0 0 1 .5.5v2.5a.5.5 0 0 1-.5.5H11a.5.5 0 0 1 0-1h1.2A5 5 0 1 0 8 13a.5.5 0 0 1 0 1A6 6 0 1 1 14 6h-1.5a.5.5 0 0 1 0-1H14a.5.5 0 0 1 .5.5V4a.5.5 0 0 1-1 0V3.6A5.5 5.5 0 0 0 3.2 5.6a.5.5 0 1 1-.9-.4A6.5 6.5 0 0 1 13.5 3.5z"/></svg>`
+export function treeTwistMarkup(isOpen) {
+  return bi(isOpen ? 'chevron-down' : 'chevron-right', 'tree-twist-ico')
+}
 
 /** Soft-delete file into trash. */
 export async function deleteFile(id) {

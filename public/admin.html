@@ -167,6 +167,7 @@
         FOLDER_ICO,
         PLUS_ICO,
         REFRESH_ICO,
+        treeTwistMarkup,
         addWorkspaceMembersBatch,
         applyMenuVisibility,
         applyToBecomeWorkspaceAdmin,
@@ -1255,7 +1256,7 @@
         twist.type = 'button'
         twist.className = 'tree-twist'
         twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
-        twist.textContent = isOpen ? '▾' : '▸'
+        twist.innerHTML = treeTwistMarkup(isOpen)
         twist.addEventListener('click', (e) => {
           e.stopPropagation()
           if (collapsed.has(folder.id)) collapsed.delete(folder.id)
@@ -1300,7 +1301,7 @@
         twist.type = 'button'
         twist.className = 'tree-twist'
         twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
-        twist.textContent = isOpen ? '▾' : '▸'
+        twist.innerHTML = treeTwistMarkup(isOpen)
         twist.disabled = unfiledFiles.length === 0
         twist.addEventListener('click', (e) => {
           e.stopPropagation()

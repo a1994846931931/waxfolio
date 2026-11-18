@@ -33,14 +33,7 @@
                   autocomplete="off"
                   aria-label="搜索文件"
                 />
-                <button type="button" class="btn-icon" id="refreshBtn" title="刷新" aria-label="刷新">
-                  <svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M13.5 3.5a.5.5 0 0 1 .5.5v2.5a.5.5 0 0 1-.5.5H11a.5.5 0 0 1 0-1h1.2A5 5 0 1 0 8 13a.5.5 0 0 1 0 1A6 6 0 1 1 14 6h-1.5a.5.5 0 0 1 0-1H14a.5.5 0 0 1 .5.5V4a.5.5 0 0 1-1 0V3.6A5.5 5.5 0 0 0 3.2 5.6a.5.5 0 1 1-.9-.4A6.5 6.5 0 0 1 13.5 3.5z"
-                    />
-                  </svg>
-                </button>
+                <button type="button" class="btn-icon" id="refreshBtn" title="刷新" aria-label="刷新"></button>
               </div>
             </label>
             <ul class="tree-root" id="treeRoot"></ul>
@@ -86,6 +79,8 @@
         DESERT_SVG,
         FILE_ICO,
         FOLDER_ICO,
+        REFRESH_ICO,
+        treeTwistMarkup,
         applyBrand,
         applyToBecomeWorkspaceAdmin,
         applyToWorkspace,
@@ -131,6 +126,7 @@
       }
 
       els.desertArt.innerHTML = DESERT_SVG
+      els.refreshBtn.innerHTML = REFRESH_ICO
       document.querySelector('a[href="./admin"]').href = href('/admin')
       document.querySelector('a[href="./"]').href = href('/')
 
@@ -190,7 +186,7 @@
         twist.type = 'button'
         twist.className = 'tree-twist'
         twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
-        twist.textContent = isOpen ? '▾' : '▸'
+        twist.innerHTML = treeTwistMarkup(isOpen)
         twist.addEventListener('click', (e) => {
           e.stopPropagation()
           if (collapsed.has(folder.id)) collapsed.delete(folder.id)
@@ -228,7 +224,7 @@
         twist.type = 'button'
         twist.className = 'tree-twist'
         twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
-        twist.textContent = isOpen ? '▾' : '▸'
+        twist.innerHTML = treeTwistMarkup(isOpen)
         twist.disabled = unfiledFiles.length === 0
         twist.addEventListener('click', (e) => {
           e.stopPropagation()

@@ -20,6 +20,12 @@
 | cropperjs | 管理页 Logo 裁剪（仅用裁剪能力，界面用本站样式） | MIT | https://github.com/fengyuanchen/cropperjs |
 | xlsx | 浏览器端解析用户导入 Excel | Apache-2.0 | https://github.com/SheetJS/sheetjs |
 
+## Bundled static assets (`public/`)
+
+| 名称 | 用途 | 许可 | 来源 |
+|------|------|------|------|
+| bootstrap-icons | 侧栏与按钮图标字体（`assets/fonts/bootstrap-icons.woff2`） | MIT | https://github.com/twbs/icons |
+
 ## Dev / build dependencies
 
 | 名称 | 用途 | 许可 | 来源 |
@@ -29,6 +35,7 @@
 | @types/express | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/multer | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/node | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| bootstrap-icons | 同步图标字体到 `public/assets` | MIT | https://github.com/twbs/icons |
 
 ## 维护说明
 
