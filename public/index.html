@@ -22,14 +22,26 @@
 
       <div class="body">
         <aside class="sidebar" aria-label="目录树">
-          <div class="sidebar-head">
-            <h2>目录</h2>
-            <button type="button" class="btn btn-ghost" id="refreshBtn" title="刷新">刷新</button>
-          </div>
           <div class="sidebar-scroll">
-            <label class="search-field">
-              <span class="visually-hidden">搜索</span>
-              <input type="search" id="sideSearch" placeholder="搜索文件…" autocomplete="off" />
+            <label class="search-field search-field-labeled">
+              <span class="sidebar-section-label">搜索</span>
+              <div class="search-field-tools">
+                <input
+                  type="search"
+                  id="sideSearch"
+                  placeholder="搜索文件名…"
+                  autocomplete="off"
+                  aria-label="搜索文件"
+                />
+                <button type="button" class="btn-icon" id="refreshBtn" title="刷新" aria-label="刷新">
+                  <svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M13.5 3.5a.5.5 0 0 1 .5.5v2.5a.5.5 0 0 1-.5.5H11a.5.5 0 0 1 0-1h1.2A5 5 0 1 0 8 13a.5.5 0 0 1 0 1A6 6 0 1 1 14 6h-1.5a.5.5 0 0 1 0-1H14a.5.5 0 0 1 .5.5V4a.5.5 0 0 1-1 0V3.6A5.5 5.5 0 0 0 3.2 5.6a.5.5 0 1 1-.9-.4A6.5 6.5 0 0 1 13.5 3.5z"
+                    />
+                  </svg>
+                </button>
+              </div>
             </label>
             <ul class="tree-root" id="treeRoot"></ul>
             <div class="sidebar-empty" id="treeEmpty" hidden>还没有文件。有管理权限时可在「工作区管理」上传。</div>
@@ -128,6 +140,7 @@
       let watermarkLabel = '内部预览'
       let renderSeq = 0
       const collapsed = new Set()
+      const UNFILED_TREE_ID = 'unfiled'
 
       function showDesert(show) {
         els.desert.hidden = !show
@@ -205,6 +218,44 @@
         return li
       }
 
+      function makeUnfiledRow(unfiledFiles) {
+        const li = document.createElement('li')
+        li.className = 'tree-node'
+        const row = document.createElement('div')
+        row.className = 'tree-row'
+        const isOpen = !collapsed.has(UNFILED_TREE_ID)
+        const twist = document.createElement('button')
+        twist.type = 'button'
+        twist.className = 'tree-twist'
+        twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
+        twist.textContent = isOpen ? '▾' : '▸'
+        twist.disabled = unfiledFiles.length === 0
+        twist.addEventListener('click', (e) => {
+          e.stopPropagation()
+          if (unfiledFiles.length === 0) return
+          if (collapsed.has(UNFILED_TREE_ID)) collapsed.delete(UNFILED_TREE_ID)
+          else collapsed.add(UNFILED_TREE_ID)
+          renderTree()
+        })
+        const label = document.createElement('button')
+        label.type = 'button'
+        label.className = 'tree-folder tree-folder-unfiled'
+        label.innerHTML = `${FOLDER_ICO}<span class="file-name">未分类</span>`
+        row.append(twist, label)
+        li.appendChild(row)
+        if (isOpen && unfiledFiles.length) {
+          const kids = document.createElement('ul')
+          kids.className = 'tree-children'
+          for (const f of unfiledFiles) {
+            const fileLi = document.createElement('li')
+            fileLi.appendChild(makeFileButton(f))
+            kids.appendChild(fileLi)
+          }
+          li.appendChild(kids)
+        }
+        return li
+      }
+
       function renderTree() {
         const shown = filteredFiles()
         const tree = buildFolderTree(folders, shown)
@@ -228,28 +279,14 @@
 
         for (const node of tree.folders) els.treeRoot.appendChild(makeFolderRow(node))
 
-        if (tree.unfiled.length) {
-          const unfiledLi = document.createElement('li')
-          unfiledLi.className = 'tree-node'
-          if (tree.folders.length) {
-            const label = document.createElement('div')
-            label.className = 'tree-label'
-            label.textContent = '未分类'
-            unfiledLi.appendChild(label)
-          }
-          const kids = document.createElement('ul')
-          kids.className = 'tree-children'
-          for (const f of tree.unfiled) {
-            const fileLi = document.createElement('li')
-            fileLi.appendChild(makeFileButton(f))
-            kids.appendChild(fileLi)
-          }
-          unfiledLi.appendChild(kids)
-          els.treeRoot.appendChild(unfiledLi)
+        const hasUnfiled = files.some((f) => !f.folderId)
+        if (tree.unfiled.length || hasUnfiled) {
+          els.treeRoot.appendChild(makeUnfiledRow(tree.unfiled))
         }
       }
 
       async function openFile(f) {
+        if (!f.folderId) collapsed.delete(UNFILED_TREE_ID)
         selectedId = f.id
         for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
           btn.classList.toggle('active', btn.dataset.id === f.id)

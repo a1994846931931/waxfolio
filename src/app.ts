@@ -15,6 +15,7 @@ import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
 import { settingsRouter } from './http/settingsRouter.js'
+import { usersRouter } from './http/usersRouter.js'
 import { workspacesRouter } from './http/workspacesRouter.js'
 import { findPendingJoinRequest } from './storage/membershipStore.js'
 import { getSettingsResponse } from './storage/settingsStore.js'
@@ -24,6 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const publicDir = path.resolve(__dirname, '../public')
 const pdfjsDir = path.resolve(__dirname, '../node_modules/pdfjs-dist/build')
 const cropperDir = path.resolve(__dirname, '../node_modules/cropperjs/dist')
+const xlsxDir = path.resolve(__dirname, '../node_modules/xlsx/dist')
 
 export function createApp() {
   const app = express()
@@ -97,10 +99,12 @@ export function createApp() {
 
   base.use('/api/workspaces', workspacesRouter)
   base.use('/api/settings', settingsRouter)
+  base.use('/api/users', usersRouter)
   base.use('/api/folders', foldersRouter)
   base.use('/api/files', filesRouter)
   base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
   base.use('/vendor/cropperjs', express.static(cropperDir, { maxAge: '7d', fallthrough: false }))
+  base.use('/vendor/xlsx', express.static(xlsxDir, { maxAge: '7d', fallthrough: false }))
 
   function withPublicPath(p: string): string {
     const prefix = config.publicPathPrefix

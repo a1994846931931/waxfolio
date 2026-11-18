@@ -19,10 +19,26 @@ export type StoredUser = {
   displayName: string
   role: Role
   grants: string[]
+  /** Optional contact; set via admin import, not overwritten on login. */
+  phone?: string
   disabled?: boolean
   createdAt: string
   updatedAt: string
   lastLoginAt?: string
+}
+
+export type UserImportRow = {
+  id: string
+  displayName: string
+  phone?: string
+}
+
+export type UserImportResult = {
+  created: number
+  updated: number
+  skipped: number
+  errors: Array<{ index: number; id?: string; error: string }>
+  users: StoredUser[]
 }
 
 export type SessionRecord = {

@@ -18,6 +18,7 @@
 | nanoid | 文件 ID | MIT | https://github.com/ai/nanoid |
 | pdfjs-dist | 浏览器端 PDF 渲染（预览水印叠层） | Apache-2.0 | https://github.com/mozilla/pdf.js |
 | cropperjs | 管理页 Logo 裁剪（仅用裁剪能力，界面用本站样式） | MIT | https://github.com/fengyuanchen/cropperjs |
+| xlsx | 浏览器端解析用户导入 Excel | Apache-2.0 | https://github.com/SheetJS/sheetjs |
 
 ## Dev / build dependencies
 

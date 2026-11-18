@@ -80,6 +80,7 @@ function memberPayload(workspaceId: string, userId: string, role: WorkspaceRole)
     userId,
     role,
     displayName: stored?.displayName || userId,
+    phone: stored?.phone || undefined,
   }
 }
 
@@ -316,6 +317,70 @@ workspacesRouter.post('/:id/members', (req, res) => {
     console.error('[workspaces/members/create]', err)
     res.status(500).json({ error: 'create_failed' })
   }
+})
+
+/** Batch add / upsert members. Max 200 ids per request. */
+workspacesRouter.post('/:id/members/batch', (req, res) => {
+  const workspace = getWorkspace(req.params.id)
+  if (!workspace || workspace.archivedAt) {
+    res.status(404).json({ error: 'not_found' })
+    return
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+
+  const body = (req.body || {}) as { userIds?: unknown; role?: unknown }
+  if (!Array.isArray(body.userIds)) {
+    res.status(400).json({ error: 'invalid_body', message: '请提交 userIds 数组。' })
+    return
+  }
+  if (body.userIds.length > 200) {
+    res.status(400).json({ error: 'too_many_rows', message: '单次最多添加 200 人。' })
+    return
+  }
+  const role = parseWorkspaceRole(body.role ?? 'reader')
+  if (!role) {
+    res.status(400).json({ error: 'invalid_role' })
+    return
+  }
+
+  const before = new Set(listWorkspaceMembers(workspace.id).map((m) => m.userId))
+  let added = 0
+  let updated = 0
+  let skipped = 0
+  const errors: Array<{ userId?: string; error: string }> = []
+  const memberships: ReturnType<typeof memberPayload>[] = []
+  const seen = new Set<string>()
+
+  for (const raw of body.userIds) {
+    const userId = typeof raw === 'string' ? raw.trim() : String(raw ?? '').trim()
+    if (!userId) {
+      skipped += 1
+      errors.push({ error: 'invalid_user_id' })
+      continue
+    }
+    if (seen.has(userId)) {
+      skipped += 1
+      errors.push({ userId, error: 'duplicate_in_batch' })
+      continue
+    }
+    seen.add(userId)
+    try {
+      const membership = upsertWorkspaceMember({
+        workspaceId: workspace.id,
+        userId,
+        role,
+      })
+      if (before.has(userId)) updated += 1
+      else added += 1
+      memberships.push(memberPayload(workspace.id, userId, membership.role))
+    } catch (err) {
+      const code = (err as { code?: string }).code || 'create_failed'
+      skipped += 1
+      errors.push({ userId, error: String(code).toLowerCase() })
+    }
+  }
+
+  res.json({ added, updated, skipped, errors, memberships })
 })
 
 const LAST_ADMIN_HINT =

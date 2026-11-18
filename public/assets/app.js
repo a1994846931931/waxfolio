@@ -53,6 +53,263 @@ export function workspacesApiUrl(suffix = '') {
   return `${p}/api/workspaces${s === '/' ? '' : s}`
 }
 
+export function usersApiUrl(suffix = '') {
+  const p = publicPrefix()
+  const s = suffix.startsWith('/') ? suffix : `/${suffix}`
+  return `${p}/api/users${s === '/' ? '' : s}`
+}
+
+/** @returns {Promise<object[]>} */
+export async function listUsers() {
+  const res = await fetch(usersApiUrl('/'), { credentials: 'same-origin' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'list_users_failed')
+  return Array.isArray(data.users) ? data.users : []
+}
+
+/**
+ * Confirm import after client-side preview/edit.
+ * @param {Array<{ id: string, displayName: string, phone?: string }>} users
+ */
+export async function importUsers(users) {
+  const res = await fetch(usersApiUrl('/import'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ users }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'import_users_failed')
+  return data
+}
+
+/** Sample rows for import templates (Chinese headers, easier to fill). */
+export const USER_IMPORT_TEMPLATE_HEADERS = ['id', '姓名', '手机']
+export const USER_IMPORT_TEMPLATE_ROWS = [
+  ['zhangsan', '张三', '13800000000'],
+  ['lisi', '李四', ''],
+]
+
+export const USER_IMPORT_CSV_TEMPLATE = `${USER_IMPORT_TEMPLATE_HEADERS.join(',')}
+${USER_IMPORT_TEMPLATE_ROWS.map((r) => r.join(',')).join('\n')}
+`
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/**
+ * Download user-import template.
+ * @param {'csv' | 'xlsx'} [format='xlsx']
+ */
+export async function downloadUserImportTemplate(format = 'xlsx') {
+  const kind = String(format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx'
+  if (kind === 'csv') {
+    const bom = '\uFEFF'
+    const blob = new Blob([bom + USER_IMPORT_CSV_TEMPLATE], {
+      type: 'text/csv;charset=utf-8',
+    })
+    triggerBlobDownload(blob, 'users-import-template.csv')
+    return
+  }
+  const XLSX = await loadXlsx()
+  const aoa = [USER_IMPORT_TEMPLATE_HEADERS, ...USER_IMPORT_TEMPLATE_ROWS]
+  const sheet = XLSX.utils.aoa_to_sheet(aoa)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, sheet, '用户导入')
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+  triggerBlobDownload(
+    new Blob([out], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    'users-import-template.xlsx',
+  )
+}
+
+const ID_HEADERS = new Set(['id', 'userid', 'user_id', '工号', '账号', '用户id', '用户编号'])
+const NAME_HEADERS = new Set([
+  'displayname',
+  'display_name',
+  'name',
+  '姓名',
+  '名字',
+  '显示名',
+  '用户名',
+])
+const PHONE_HEADERS = new Set([
+  'phone',
+  'phonenumber',
+  'phone_number',
+  'mobile',
+  'tel',
+  '手机',
+  '手机号',
+  '电话',
+])
+
+function normalizeHeaderKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^\uFEFF/, '')
+    .toLowerCase()
+}
+
+/**
+ * Map a header row to { id, displayName, phone } column indexes.
+ * @param {string[]} headers
+ */
+export function mapUserImportHeaders(headers) {
+  /** @type {{ id: number, displayName: number, phone: number }} */
+  const map = { id: -1, displayName: -1, phone: -1 }
+  headers.forEach((h, i) => {
+    const key = normalizeHeaderKey(h)
+    if (map.id < 0 && ID_HEADERS.has(key)) map.id = i
+    else if (map.displayName < 0 && NAME_HEADERS.has(key)) map.displayName = i
+    else if (map.phone < 0 && PHONE_HEADERS.has(key)) map.phone = i
+  })
+  return map
+}
+
+/**
+ * @param {string[][]} matrix first row = headers
+ * @returns {{ rows: Array<{ id: string, displayName: string, phone: string }>, headerMap: object }}
+ */
+export function rowsFromUserImportMatrix(matrix) {
+  if (!matrix || !matrix.length) {
+    throw new Error('empty_sheet')
+  }
+  const headers = matrix[0].map((c) => String(c ?? ''))
+  const headerMap = mapUserImportHeaders(headers)
+  if (headerMap.id < 0 || headerMap.displayName < 0) {
+    throw new Error('missing_required_columns')
+  }
+  const rows = []
+  for (let r = 1; r < matrix.length; r++) {
+    const line = matrix[r] || []
+    const id = String(line[headerMap.id] ?? '').trim()
+    const displayName = String(line[headerMap.displayName] ?? '').trim()
+    const phone =
+      headerMap.phone >= 0 ? String(line[headerMap.phone] ?? '').trim() : ''
+    if (!id && !displayName && !phone) continue
+    rows.push({ id, displayName, phone })
+  }
+  return { rows, headerMap }
+}
+
+/** Minimal CSV parser: supports quotes and commas. */
+export function parseCsvText(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '')
+  const rows = []
+  let row = []
+  let cell = ''
+  let inQuotes = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"'
+          i += 1
+        } else {
+          inQuotes = false
+        }
+      } else {
+        cell += ch
+      }
+      continue
+    }
+    if (ch === '"') {
+      inQuotes = true
+      continue
+    }
+    if (ch === ',') {
+      row.push(cell)
+      cell = ''
+      continue
+    }
+    if (ch === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+      continue
+    }
+    if (ch === '\r') continue
+    cell += ch
+  }
+  if (cell.length || row.length) {
+    row.push(cell)
+    rows.push(row)
+  }
+  return rows.filter((r) => r.some((c) => String(c).trim() !== ''))
+}
+
+let xlsxLibPromise = null
+
+/** Lazy-load SheetJS from /vendor/xlsx (UMD → window.XLSX). */
+export async function loadXlsx() {
+  if (typeof window !== 'undefined' && window.XLSX) return window.XLSX
+  if (!xlsxLibPromise) {
+    xlsxLibPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[data-xlsx]')
+      if (existing && window.XLSX) {
+        resolve(window.XLSX)
+        return
+      }
+      const script = document.createElement('script')
+      script.src = `${publicPrefix()}/vendor/xlsx/xlsx.full.min.js`
+      script.dataset.xlsx = '1'
+      script.async = true
+      script.onload = () => {
+        if (window.XLSX) resolve(window.XLSX)
+        else reject(new Error('xlsx_load_failed'))
+      }
+      script.onerror = () => reject(new Error('xlsx_load_failed'))
+      document.head.appendChild(script)
+    })
+  }
+  return xlsxLibPromise
+}
+
+/**
+ * Parse a CSV or Excel file into user import rows (client-side).
+ * @param {File} file
+ */
+export async function parseUserImportFile(file) {
+  const name = String(file?.name || '').toLowerCase()
+  const isExcel = /\.xlsx?$/.test(name) || /sheet|excel/i.test(file.type || '')
+  const isCsv =
+    /\.csv$/.test(name) ||
+    /csv|text\/plain/i.test(file.type || '') ||
+    (!isExcel && !name)
+
+  if (isExcel) {
+    const XLSX = await loadXlsx()
+    const buf = await file.arrayBuffer()
+    const wb = XLSX.read(buf, { type: 'array' })
+    const sheetName = wb.SheetNames[0]
+    if (!sheetName) throw new Error('empty_sheet')
+    const sheet = wb.Sheets[sheetName]
+    const matrix = XLSX.utils.sheet_to_json(sheet, {
+      header: 1,
+      raw: false,
+      defval: '',
+    })
+    return rowsFromUserImportMatrix(matrix)
+  }
+
+  if (!isCsv && name && !/\.csv$/.test(name)) {
+    throw new Error('unsupported_file')
+  }
+  const text = await file.text()
+  return rowsFromUserImportMatrix(parseCsvText(text))
+}
+
 const WS_STORAGE_KEY = 'waxfolio.workspaceId'
 export const DEFAULT_WORKSPACE_ID = 'default'
 
@@ -195,6 +452,237 @@ export async function addWorkspaceMember(workspaceId, { userId, role = 'reader' 
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'member_add_failed')
   return data.membership
+}
+
+/**
+ * @param {string} workspaceId
+ * @param {{ userIds: string[], role?: string }} input
+ */
+export async function addWorkspaceMembersBatch(workspaceId, { userIds, role = 'reader' }) {
+  const res = await fetch(workspacesApiUrl(`/${workspaceId}/members/batch`), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userIds, role }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'member_batch_failed')
+  return data
+}
+
+/**
+ * Search org user directory (workspace managers + system admins).
+ * @param {string} [q]
+ * @param {number} [limit]
+ */
+export async function searchUserDirectory(q = '', limit = 30) {
+  const params = new URLSearchParams()
+  if (q) params.set('q', q)
+  if (limit) params.set('limit', String(limit))
+  const qs = params.toString()
+  const res = await fetch(usersApiUrl(`/directory${qs ? `?${qs}` : ''}`), {
+    credentials: 'same-origin',
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'directory_failed')
+  return Array.isArray(data.users) ? data.users : []
+}
+
+/**
+ * Visible label for a user. Non-system-admins never see raw id.
+ * @param {{ id?: string, userId?: string, displayName?: string, phone?: string }} user
+ * @param {{ isSystemAdmin?: boolean, isSelf?: boolean }} [opts]
+ */
+export function formatUserLabel(user, opts = {}) {
+  const id = user?.userId || user?.id || ''
+  const name = (user?.displayName || '').trim() || (opts.isSystemAdmin ? id : '未命名用户')
+  const phone = String(user?.phone || '').trim()
+  const phoneHint =
+    !opts.isSystemAdmin && phone.length >= 4 ? ` · ${phone.slice(-4)}` : phone ? ` · ${phone}` : ''
+  let label = `${name}${phoneHint}`
+  if (opts.isSelf) label = `你 · ${label}`
+  if (opts.isSystemAdmin && id) label = `${label}（${id}）`
+  return label
+}
+
+/**
+ * Open a reusable user picker dialog.
+ * @param {{
+ *   title?: string,
+ *   confirmLabel?: string,
+ *   multiple?: boolean,
+ *   isSystemAdmin?: boolean,
+ *   excludeIds?: string[] | Set<string>,
+ *   roleOptions?: boolean,
+ *   defaultRole?: string,
+ * }} [opts]
+ * @returns {Promise<null | { userIds: string[], users: object[], role?: string }>}
+ */
+export function openUserPicker(opts = {}) {
+  const multiple = opts.multiple !== false
+  const isSystemAdmin = Boolean(opts.isSystemAdmin)
+  const exclude = new Set(
+    [...(opts.excludeIds || [])].map((id) => String(id)).filter(Boolean),
+  )
+  const showRole = Boolean(opts.roleOptions)
+  const title = opts.title || (multiple ? '选择用户' : '选择用户')
+  const confirmLabel = opts.confirmLabel || '确认'
+
+  return new Promise((resolve) => {
+    const existing = document.getElementById('userPickerSheet')
+    if (existing) existing.remove()
+
+    const dialog = document.createElement('dialog')
+    dialog.id = 'userPickerSheet'
+    dialog.className = 'sheet sheet-user-picker'
+    dialog.innerHTML = `
+      <div class="sheet-inner">
+        <header class="sheet-head">
+          <h2>${title}</h2>
+          <button type="button" class="btn btn-ghost" data-picker-close>取消</button>
+        </header>
+        <div class="user-picker-body">
+          <div class="user-picker-toolbar">
+            <input type="search" class="user-picker-search" placeholder="搜索姓名 / 手机${
+              isSystemAdmin ? ' / id' : ''
+            }" autocomplete="off" />
+            ${
+              showRole
+                ? `<select class="user-picker-role" aria-label="角色">
+                    <option value="reader">工作区读者</option>
+                    <option value="workspace_admin">工作区管理员</option>
+                  </select>`
+                : ''
+            }
+          </div>
+          <p class="hint user-picker-summary"></p>
+          <div class="user-picker-list" role="listbox" aria-multiselectable="${multiple}"></div>
+          <div class="user-picker-actions">
+            <button type="button" class="btn btn-ghost" data-picker-close>取消</button>
+            <button type="button" class="btn btn-primary" data-picker-confirm disabled>${confirmLabel}</button>
+          </div>
+          <div class="status" data-picker-status></div>
+        </div>
+      </div>`
+    document.body.appendChild(dialog)
+
+    const searchInput = dialog.querySelector('.user-picker-search')
+    const listEl = dialog.querySelector('.user-picker-list')
+    const summaryEl = dialog.querySelector('.user-picker-summary')
+    const statusEl = dialog.querySelector('[data-picker-status]')
+    const confirmBtn = dialog.querySelector('[data-picker-confirm]')
+    const roleSelect = dialog.querySelector('.user-picker-role')
+    if (roleSelect && opts.defaultRole) roleSelect.value = opts.defaultRole
+
+    /** @type {Map<string, object>} */
+    const selected = new Map()
+    /** @type {object[]} */
+    let results = []
+    let searchTimer = null
+    let settled = false
+
+    function finish(value) {
+      if (settled) return
+      settled = true
+      dialog.close()
+      dialog.remove()
+      resolve(value)
+    }
+
+    function setStatus(text, isError) {
+      statusEl.textContent = text || ''
+      statusEl.classList.toggle('is-error', !!isError)
+    }
+
+    function paintSummary() {
+      summaryEl.textContent = selected.size
+        ? `已选 ${selected.size} 人`
+        : results.length
+          ? `找到 ${results.length} 人`
+          : '输入关键词搜索，或留空查看最近用户'
+      confirmBtn.disabled = selected.size === 0
+    }
+
+    function toggleUser(user) {
+      if (exclude.has(user.id)) return
+      if (selected.has(user.id)) selected.delete(user.id)
+      else {
+        if (!multiple) selected.clear()
+        selected.set(user.id, user)
+      }
+      renderList()
+    }
+
+    function renderList() {
+      listEl.replaceChildren()
+      if (!results.length) {
+        const empty = document.createElement('p')
+        empty.className = 'table-empty'
+        empty.textContent = '没有匹配的用户'
+        listEl.appendChild(empty)
+        paintSummary()
+        return
+      }
+      for (const user of results) {
+        const row = document.createElement('button')
+        row.type = 'button'
+        row.className = 'user-picker-row'
+        row.setAttribute('role', 'option')
+        const excluded = exclude.has(user.id)
+        const isOn = selected.has(user.id)
+        row.classList.toggle('is-selected', isOn)
+        row.classList.toggle('is-disabled', excluded)
+        row.disabled = excluded
+        row.setAttribute('aria-selected', isOn ? 'true' : 'false')
+        const mark = document.createElement('span')
+        mark.className = 'user-picker-check'
+        mark.textContent = excluded ? '已在名单' : isOn ? '✓' : ''
+        const label = document.createElement('span')
+        label.textContent = formatUserLabel(user, { isSystemAdmin })
+        row.append(mark, label)
+        row.addEventListener('click', () => toggleUser(user))
+        listEl.appendChild(row)
+      }
+      paintSummary()
+    }
+
+    async function runSearch() {
+      const q = (searchInput.value || '').trim()
+      setStatus('搜索中…')
+      try {
+        results = await searchUserDirectory(q, 40)
+        setStatus('')
+        renderList()
+      } catch (e) {
+        results = []
+        renderList()
+        setStatus(String(e.message || e), true)
+      }
+    }
+
+    searchInput.addEventListener('input', () => {
+      clearTimeout(searchTimer)
+      searchTimer = setTimeout(runSearch, 220)
+    })
+    for (const btn of dialog.querySelectorAll('[data-picker-close]')) {
+      btn.addEventListener('click', () => finish(null))
+    }
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault()
+      finish(null)
+    })
+    confirmBtn.addEventListener('click', () => {
+      if (!selected.size) return
+      const users = [...selected.values()]
+      const payload = { userIds: users.map((u) => u.id), users }
+      if (showRole) payload.role = roleSelect?.value || 'reader'
+      finish(payload)
+    })
+
+    dialog.showModal()
+    searchInput.focus()
+    runSearch()
+  })
 }
 
 export async function patchWorkspaceMember(workspaceId, userId, patch) {
@@ -471,6 +959,105 @@ export async function refreshAdminNavAttention() {
   }
 }
 
+function setWorkspaceSwitcherAttention(host, { currentPending = 0, pendingElsewhere = 0 } = {}) {
+  if (!host) return
+  const cur = Math.max(0, Number(currentPending) || 0)
+  const elsewhere = Math.max(0, Number(pendingElsewhere) || 0)
+  host.classList.toggle('is-attention', cur > 0)
+  host.classList.toggle('is-cross-ws', elsewhere > 0 && cur === 0)
+
+  const badge = host.querySelector('[data-ws-badge]')
+  if (badge) {
+    if (cur <= 0) {
+      badge.hidden = true
+      badge.textContent = ''
+    } else {
+      badge.hidden = false
+      badge.textContent = cur > 9 ? '9+' : String(cur)
+      badge.setAttribute('aria-label', `${cur} 条本区待审加入`)
+    }
+  }
+
+  const hint = host.querySelector('[data-ws-hint]')
+  if (hint) {
+    if (elsewhere <= 0) {
+      hint.hidden = true
+      hint.textContent = ''
+    } else {
+      hint.hidden = false
+      hint.textContent =
+        cur > 0
+          ? `另有 ${elsewhere} 条待审在其他工作区`
+          : `${elsewhere} 条待审在其他工作区 — 在此切换`
+    }
+  }
+
+  const select = host.querySelector('.workspace-select')
+  if (select) {
+    let title = '切换工作区'
+    if (cur > 0 && elsewhere > 0) {
+      title = `本区 ${cur} 条待审；另有 ${elsewhere} 条在其他工作区`
+    } else if (cur > 0) {
+      title = `本区 ${cur} 条待审加入申请`
+    } else if (elsewhere > 0) {
+      title = `${elsewhere} 条待审在其他工作区 — 在此切换`
+    } else if (select.disabled) {
+      title = select.dataset.currentLabel || title
+    }
+    select.title = title
+  }
+}
+
+/** Group workspace picker (+ admin 文件|成员) into one visual block. */
+function ensureSidebarChrome(sidebar) {
+  if (!sidebar) return
+  let chrome = sidebar.querySelector('.sidebar-chrome')
+  const ws = sidebar.querySelector('[data-workspace-switcher]')
+  const sw = sidebar.querySelector('.sidebar-switch')
+  if (!ws && !sw) return
+
+  if (!chrome) {
+    chrome = document.createElement('div')
+    chrome.className = 'sidebar-chrome'
+    const anchor = ws || sw
+    sidebar.insertBefore(chrome, anchor)
+  }
+
+  if (ws && ws.parentElement !== chrome) {
+    chrome.insertBefore(ws, chrome.firstChild)
+  }
+  if (sw && sw.parentElement === sidebar) {
+    chrome.appendChild(sw)
+  }
+}
+
+function ensureWorkspaceSwitcherChrome(host) {
+  if (!host.querySelector('.sidebar-workspace-head')) {
+    const kicker = host.querySelector('.sidebar-workspace-kicker')
+    const head = document.createElement('div')
+    head.className = 'sidebar-workspace-head'
+    if (kicker) {
+      kicker.remove()
+      head.appendChild(kicker)
+    } else {
+      head.innerHTML = `<span class="sidebar-section-label sidebar-workspace-kicker">工作区</span>`
+    }
+    const badge = document.createElement('span')
+    badge.className = 'nav-attention sidebar-workspace-badge'
+    badge.dataset.wsBadge = '1'
+    badge.hidden = true
+    head.appendChild(badge)
+    host.insertBefore(head, host.firstChild)
+  }
+  if (!host.querySelector('[data-ws-hint]')) {
+    const hint = document.createElement('p')
+    hint.className = 'sidebar-workspace-hint'
+    hint.dataset.wsHint = '1'
+    hint.hidden = true
+    host.appendChild(hint)
+  }
+}
+
 /** Transient status line — clears itself so it does not compete for attention. */
 export function flashStatus(el, text, isError = false, ms = 3200) {
   if (!el) return
@@ -487,41 +1074,51 @@ export function flashStatus(el, text, isError = false, ms = 3200) {
 }
 
 /**
- * Topbar workspace switcher (single context).
+ * Workspace context control (阅读 / 工作区管理).
+ * Lives in the left sidebar — not the top bar — so layout stays stable and account pages stay clean.
  * @param {{ onChange?: (workspaceId: string, workspace?: object) => void }} [opts]
  */
 export function mountWorkspaceSwitcher(opts = {}) {
   // 我的 / 系统设置 are account & platform surfaces, not a single-workspace task.
   if (isAccountOrSettingsPath()) {
+    document.querySelector('[data-workspace-switcher]')?.remove()
     return listWorkspaces()
       .then(() => getCurrentWorkspaceId())
       .catch(() => getCurrentWorkspaceId())
   }
-  const topbar = document.querySelector('.topbar')
-  if (!topbar) return Promise.resolve(getCurrentWorkspaceId())
 
-  let host = topbar.querySelector('[data-workspace-switcher]')
+  const sidebar = document.querySelector('.sidebar')
+  if (!sidebar) return Promise.resolve(getCurrentWorkspaceId())
+
+  // Drop legacy topbar switcher (avoids duplicate controls after upgrade).
+  document.querySelector('.topbar [data-workspace-switcher]')?.remove()
+
+  let host = sidebar.querySelector('[data-workspace-switcher]')
   if (!host) {
     host = document.createElement('div')
-    host.className = 'workspace-switcher'
+    host.className = 'sidebar-workspace'
     host.dataset.workspaceSwitcher = '1'
     host.innerHTML = `
-    <label class="workspace-switcher-label">
+    <div class="sidebar-workspace-head">
+      <span class="sidebar-section-label sidebar-workspace-kicker">工作区</span>
+      <span class="nav-attention sidebar-workspace-badge" data-ws-badge hidden></span>
+    </div>
+    <label class="sidebar-workspace-select-wrap">
       <span class="visually-hidden">工作区</span>
-      <select class="workspace-select" aria-label="工作区"></select>
-    </label>`
-    const nav = topbar.querySelector('.nav')
-    if (nav) nav.after(host)
-    else {
-      const spacer = topbar.querySelector('.topbar-spacer')
-      if (spacer) topbar.insertBefore(host, spacer)
-      else topbar.appendChild(host)
-    }
+      <select class="workspace-select" aria-label="工作区">
+        <option>加载中…</option>
+      </select>
+    </label>
+    <p class="sidebar-workspace-hint" data-ws-hint hidden></p>`
+    sidebar.insertBefore(host, sidebar.firstChild)
   }
+  ensureWorkspaceSwitcherChrome(host)
+  ensureSidebarChrome(sidebar)
 
   const select = host.querySelector('.workspace-select')
   if (!select.dataset.bound) {
     select.dataset.bound = '1'
+    select.disabled = true
     select.addEventListener('change', () => {
       const id = setCurrentWorkspaceId(select.value)
       const ws = getCachedWorkspace(id)
@@ -553,33 +1150,47 @@ export function mountWorkspaceSwitcher(opts = {}) {
     }
     select.replaceChildren()
     let pendingElsewhere = 0
+    let currentPending = 0
+    let currentLabel = workspaces[0]?.name || '工作区'
     for (const ws of workspaces) {
       const opt = document.createElement('option')
       opt.value = ws.id
       const locked = ws.canRead === false
       const pending = ws.canManageMembers ? Number(ws.joinPendingCount) || 0 : 0
       if (pending && ws.id !== current) pendingElsewhere += pending
-      let label = locked ? `${ws.name}（无权限）` : ws.name
-      if (pending > 0) label = `${label} · 待审 ${pending}`
+      if (pending && ws.id === current) currentPending = pending
+      let label = ws.name
+      if (locked) label += '（无权限）'
+      if (pending > 0) label += `（待审 ${pending > 9 ? '9+' : pending}）`
       opt.textContent = label
-      if (ws.id === current) opt.selected = true
+      if (ws.id === current) {
+        opt.selected = true
+        currentLabel = ws.name
+      }
       select.appendChild(opt)
     }
-    // Always show when >1; also show when any locked so users can discover.
-    // Keep visible with a single workspace if it has pending (path still needs the cue).
+    select.dataset.currentLabel = currentLabel
+    const multi = workspaces.length > 1
+    const anyLocked = workspaces.some((w) => w.canRead === false)
     const anyPending = workspaces.some(
       (ws) => ws.canManageMembers && (Number(ws.joinPendingCount) || 0) > 0,
     )
-    host.hidden = workspaces.length <= 1 && !anyPending
-    select.title =
-      pendingElsewhere > 0
-        ? `另有 ${pendingElsewhere} 条待审在其他工作区`
-        : '切换工作区'
+    host.classList.toggle('is-solo', !multi && !anyLocked && !anyPending)
+    select.disabled = !multi && !anyLocked
+    setWorkspaceSwitcherAttention(host, { currentPending, pendingElsewhere })
     refreshAdminNavAttention().catch(() => {})
     return current
   }
 
+  host._reloadOptions = reloadOptions
   return reloadOptions()
+}
+
+/** Refresh sidebar workspace list after platform mutations (e.g. create workspace). */
+export function refreshWorkspaceSwitcher() {
+  const host = document.querySelector('[data-workspace-switcher]')
+  if (host?._reloadOptions) return host._reloadOptions()
+  return mountWorkspaceSwitcher()
 }
 
 /**
@@ -842,6 +1453,10 @@ export function buildFolderTree(folders, files) {
 export const FOLDER_ICO = `<svg class="folder-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.5 3A1.5 1.5 0 0 1 3 1.5h3.379a1.5 1.5 0 0 1 1.06.44l.622.62H13A1.5 1.5 0 0 1 14.5 4v8A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V3z"/></svg>`
 
 export const FILE_ICO = `<svg class="file-ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.086a1.5 1.5 0 0 1 1.06.44l2.914 2.914A1.5 1.5 0 0 1 14 4.414V14.5A1.5 1.5 0 0 1 12.5 16h-8A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1.5v13h8V5H9.5A1.5 1.5 0 0 1 8 3.5V1.5H4.5z"/></svg>`
+
+export const PLUS_ICO = `<svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 3.5a.5.5 0 0 1 .5.5v3.5H12a.5.5 0 0 1 0 1H8.5V12a.5.5 0 0 1-1 0V8.5H4a.5.5 0 0 1 0-1h3.5V4a.5.5 0 0 1 .5-.5z"/></svg>`
+
+export const REFRESH_ICO = `<svg class="ico-16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.5 3.5a.5.5 0 0 1 .5.5v2.5a.5.5 0 0 1-.5.5H11a.5.5 0 0 1 0-1h1.2A5 5 0 1 0 8 13a.5.5 0 0 1 0 1A6 6 0 1 1 14 6h-1.5a.5.5 0 0 1 0-1H14a.5.5 0 0 1 .5.5V4a.5.5 0 0 1-1 0V3.6A5.5 5.5 0 0 0 3.2 5.6a.5.5 0 1 1-.9-.4A6.5 6.5 0 0 1 13.5 3.5z"/></svg>`
 
 /** Soft-delete file into trash. */
 export async function deleteFile(id) {

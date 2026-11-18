@@ -31,6 +31,7 @@
                 品牌
               </button>
               <button type="button" class="settings-nav-item" data-section="reader">预览</button>
+              <button type="button" class="settings-nav-item" data-section="users">用户</button>
               <button type="button" class="settings-nav-item" data-section="workspaces">
                 工作区
               </button>
@@ -94,6 +95,40 @@
                 </div>
               </div>
 
+              <div class="settings-section" data-section="users" hidden>
+                <div class="admin-card">
+                  <div class="admin-card-head">
+                    <h3 class="admin-card-head-title">用户</h3>
+                    <span class="admin-card-head-meta" id="userListMeta"></span>
+                    <button type="button" class="btn btn-ghost" id="userTemplateBtn">
+                      下载模板
+                    </button>
+                    <button type="button" class="btn btn-primary" id="userImportOpenBtn">
+                      导入用户
+                    </button>
+                  </div>
+                  <p class="hint">
+                    本地用户目录（登录或导入写入）。可先下载 Excel 模板填好再导入；导入只初始化姓名与手机号，不改系统角色。
+                  </p>
+                  <div class="table-wrap">
+                    <table class="table" id="userTable">
+                      <thead>
+                        <tr>
+                          <th>显示名</th>
+                          <th>id</th>
+                          <th>手机</th>
+                          <th>角色</th>
+                          <th>最近登录</th>
+                          <th>创建</th>
+                        </tr>
+                      </thead>
+                      <tbody id="userTableBody"></tbody>
+                    </table>
+                    <p class="table-empty" id="userTableEmpty" hidden>暂无用户</p>
+                  </div>
+                </div>
+              </div>
+
               <div class="settings-section" data-section="workspaces" hidden>
                 <div class="admin-card">
                   <h3>工作区</h3>
@@ -128,6 +163,71 @@
       </div>
     </div>
 
+    <dialog class="sheet sheet-user-import" id="userImportSheet">
+      <div class="sheet-inner">
+        <header class="sheet-head">
+          <h2 id="userImportTitle">导入用户</h2>
+          <button type="button" class="btn btn-ghost" id="userImportCloseBtn">关闭</button>
+        </header>
+        <div class="user-import-body">
+          <div class="user-import-step" data-import-step="guide">
+            <ol class="user-import-guide">
+              <li>准备 CSV 或 Excel，第一行为表头。</li>
+              <li>
+                建议先下载模板。必填列：<code>id</code>（或 工号 / 账号）、<code>姓名</code>（或
+                displayName / 名字）。
+              </li>
+              <li>可选列：<code>手机</code>（或 phone / 手机号）。</li>
+              <li>解析后可在预览表里改、删行，确认后才写入。</li>
+              <li>已有用户只更新显示名与手机，不改系统角色。</li>
+            </ol>
+            <div class="user-import-actions">
+              <button type="button" class="btn btn-ghost" id="userImportTemplateBtn">
+                下载 Excel 模板
+              </button>
+              <button type="button" class="btn btn-ghost" id="userImportCsvTemplateBtn">
+                下载 CSV
+              </button>
+              <label class="btn btn-primary user-import-file-label">
+                选择文件
+                <input
+                  type="file"
+                  id="userImportFile"
+                  accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  hidden
+                />
+              </label>
+            </div>
+          </div>
+          <div class="user-import-step" data-import-step="preview" hidden>
+            <p class="hint" id="userImportSummary"></p>
+            <div class="table-wrap user-import-preview-wrap">
+              <table class="table user-import-preview">
+                <thead>
+                  <tr>
+                    <th>显示名</th>
+                    <th>id</th>
+                    <th>手机</th>
+                    <th>状态</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="userImportPreviewBody"></tbody>
+              </table>
+            </div>
+            <div class="user-import-actions">
+              <button type="button" class="btn btn-ghost" id="userImportBackBtn">重新选择</button>
+              <button type="button" class="btn btn-ghost" id="userImportAddRowBtn">加一行</button>
+              <button type="button" class="btn btn-primary" id="userImportConfirmBtn">
+                确认入库
+              </button>
+            </div>
+          </div>
+          <div class="status" id="userImportStatus"></div>
+        </div>
+      </div>
+    </dialog>
+
     <dialog class="sheet sheet-logo" id="logoCropSheet">
       <div class="sheet-inner">
         <header class="sheet-head">
@@ -155,16 +255,22 @@
         applyBrand,
         approveJoinRequest,
         createWorkspace,
+        downloadUserImportTemplate,
         exportLogoDataUrl,
         fetchAuthStatus,
         fetchSettings,
+        formatUserLabel,
         href,
+        importUsers,
         listJoinRequests,
+        listUsers,
         listWorkspaces,
         loadCropper,
         loadImageFromFile,
         mountSystemMenu,
         mountWorkspaceSwitcher,
+        openUserPicker,
+        parseUserImportFile,
         patchSettings,
         patchWorkspace,
         rejectJoinRequest,
@@ -175,8 +281,11 @@
       const SECTION_TITLES = {
         brand: '品牌',
         reader: '预览',
+        users: '用户',
         workspaces: '工作区',
       }
+
+      const ROLE_LABEL = { admin: '系统管理员', user: '用户' }
 
       const els = {
         panelTitle: document.getElementById('panelTitle'),
@@ -198,6 +307,24 @@
         workspaceCreateBtn: document.getElementById('workspaceCreateBtn'),
         workspaceCreateForm: document.getElementById('workspaceCreateForm'),
         workspaceList: document.getElementById('workspaceList'),
+        userListMeta: document.getElementById('userListMeta'),
+        userTableBody: document.getElementById('userTableBody'),
+        userTableEmpty: document.getElementById('userTableEmpty'),
+        userTemplateBtn: document.getElementById('userTemplateBtn'),
+        userImportOpenBtn: document.getElementById('userImportOpenBtn'),
+        userImportSheet: document.getElementById('userImportSheet'),
+        userImportTitle: document.getElementById('userImportTitle'),
+        userImportCloseBtn: document.getElementById('userImportCloseBtn'),
+        userImportTemplateBtn: document.getElementById('userImportTemplateBtn'),
+        userImportCsvTemplateBtn: document.getElementById('userImportCsvTemplateBtn'),
+        userImportFile: document.getElementById('userImportFile'),
+        userImportSummary: document.getElementById('userImportSummary'),
+        userImportPreviewBody: document.getElementById('userImportPreviewBody'),
+        userImportBackBtn: document.getElementById('userImportBackBtn'),
+        userImportAddRowBtn: document.getElementById('userImportAddRowBtn'),
+        userImportConfirmBtn: document.getElementById('userImportConfirmBtn'),
+        userImportStatus: document.getElementById('userImportStatus'),
+        importSteps: [...document.querySelectorAll('[data-import-step]')],
         navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
         sections: [...document.querySelectorAll('.settings-section[data-section]')],
       }
@@ -251,11 +378,195 @@
         badge.setAttribute('aria-label', `${n} 条成为管理员待审`)
       }
 
+      /** @type {Array<{ id: string, displayName?: string, phone?: string, role?: string, lastLoginAt?: string, createdAt?: string }>} */
+      let cachedUsers = []
+      /** @type {Array<{ id: string, displayName: string, phone: string }>} */
+      let importDraft = []
+
+      function formatWhen(iso) {
+        if (!iso) return '—'
+        const d = new Date(iso)
+        if (Number.isNaN(d.getTime())) return iso
+        return d.toLocaleString('zh-CN', { hour12: false })
+      }
+
+      function setImportStatus(text, isError) {
+        els.userImportStatus.textContent = text || ''
+        els.userImportStatus.classList.toggle('is-error', !!isError)
+      }
+
+      function showImportStep(step) {
+        for (const el of els.importSteps) {
+          el.hidden = el.dataset.importStep !== step
+        }
+        els.userImportTitle.textContent = step === 'preview' ? '预览并确认' : '导入用户'
+      }
+
+      function openUserImport() {
+        importDraft = []
+        els.userImportFile.value = ''
+        setImportStatus('')
+        showImportStep('guide')
+        if (!els.userImportSheet.open) els.userImportSheet.showModal()
+      }
+
+      function closeUserImport() {
+        if (els.userImportSheet.open) els.userImportSheet.close()
+        els.userImportFile.value = ''
+        importDraft = []
+        setImportStatus('')
+      }
+
+      function importRowMeta(row, knownIds) {
+        const id = (row.id || '').trim()
+        const name = (row.displayName || '').trim()
+        if (!id || !name) {
+          return { ok: false, label: !id && !name ? '缺 id 与姓名' : !id ? '缺 id' : '缺姓名' }
+        }
+        if (knownIds.has(id)) return { ok: true, label: '将更新' }
+        return { ok: true, label: '将新建' }
+      }
+
+      function refreshImportSummary() {
+        const known = new Set(cachedUsers.map((u) => u.id))
+        let create = 0
+        let update = 0
+        let invalid = 0
+        const seen = new Set()
+        for (const row of importDraft) {
+          const meta = importRowMeta(row, known)
+          if (!meta.ok) {
+            invalid += 1
+            continue
+          }
+          const id = row.id.trim()
+          if (seen.has(id)) {
+            invalid += 1
+            continue
+          }
+          seen.add(id)
+          if (known.has(id)) update += 1
+          else create += 1
+        }
+        els.userImportSummary.textContent = `共 ${importDraft.length} 行 · 将新建 ${create} · 将更新 ${update} · 无效 ${invalid}`
+        els.userImportConfirmBtn.disabled = create + update === 0
+      }
+
+      function paintImportRowStatuses() {
+        const known = new Set(cachedUsers.map((u) => u.id))
+        const seen = new Map()
+        const rows = [...els.userImportPreviewBody.querySelectorAll('tr')]
+        rows.forEach((tr, index) => {
+          const row = importDraft[index]
+          if (!row) return
+          const meta = importRowMeta(row, known)
+          const id = (row.id || '').trim()
+          let statusLabel = meta.label
+          let invalid = !meta.ok
+          if (meta.ok && id) {
+            if (seen.has(id)) {
+              invalid = true
+              statusLabel = '批次内重复'
+            } else {
+              seen.set(id, index)
+            }
+          }
+          tr.classList.toggle('is-invalid', invalid)
+          const cell = tr.querySelector('[data-status]')
+          if (cell) cell.textContent = statusLabel
+        })
+        refreshImportSummary()
+      }
+
+      function renderImportPreview() {
+        els.userImportPreviewBody.replaceChildren()
+        importDraft.forEach((row, index) => {
+          const tr = document.createElement('tr')
+
+          const nameTd = document.createElement('td')
+          const nameInput = document.createElement('input')
+          nameInput.type = 'text'
+          nameInput.value = row.displayName || ''
+          nameInput.setAttribute('aria-label', '显示名')
+          nameInput.addEventListener('input', () => {
+            importDraft[index].displayName = nameInput.value
+            paintImportRowStatuses()
+          })
+          nameTd.appendChild(nameInput)
+
+          const idTd = document.createElement('td')
+          const idInput = document.createElement('input')
+          idInput.type = 'text'
+          idInput.value = row.id || ''
+          idInput.className = 'mono'
+          idInput.setAttribute('aria-label', '用户 id')
+          idInput.addEventListener('input', () => {
+            importDraft[index].id = idInput.value
+            paintImportRowStatuses()
+          })
+          idTd.appendChild(idInput)
+
+          const phoneTd = document.createElement('td')
+          const phoneInput = document.createElement('input')
+          phoneInput.type = 'text'
+          phoneInput.value = row.phone || ''
+          phoneInput.setAttribute('aria-label', '手机')
+          phoneInput.addEventListener('input', () => {
+            importDraft[index].phone = phoneInput.value
+            paintImportRowStatuses()
+          })
+          phoneTd.appendChild(phoneInput)
+
+          const statusTd = document.createElement('td')
+          statusTd.dataset.status = '1'
+
+          const actionTd = document.createElement('td')
+          const delBtn = document.createElement('button')
+          delBtn.type = 'button'
+          delBtn.className = 'btn btn-ghost'
+          delBtn.textContent = '删除'
+          delBtn.addEventListener('click', () => {
+            importDraft.splice(index, 1)
+            renderImportPreview()
+          })
+          actionTd.appendChild(delBtn)
+
+          tr.append(nameTd, idTd, phoneTd, statusTd, actionTd)
+          els.userImportPreviewBody.appendChild(tr)
+        })
+        paintImportRowStatuses()
+      }
+
+      async function loadUsers() {
+        cachedUsers = await listUsers()
+        els.userListMeta.textContent = `${cachedUsers.length} 人`
+        els.userTableBody.replaceChildren()
+        els.userTableEmpty.hidden = cachedUsers.length > 0
+        for (const u of cachedUsers) {
+          const tr = document.createElement('tr')
+          const cells = [
+            u.displayName || u.id,
+            u.id,
+            u.phone || '—',
+            ROLE_LABEL[u.role] || u.role || '—',
+            u.lastLoginAt ? formatWhen(u.lastLoginAt) : '未登录',
+            formatWhen(u.createdAt),
+          ]
+          cells.forEach((text, i) => {
+            const td = document.createElement('td')
+            td.textContent = text
+            if (i === 1) td.className = 'mono'
+            tr.appendChild(td)
+          })
+          els.userTableBody.appendChild(tr)
+        }
+      }
+
       function showSection(section, { syncHash = true } = {}) {
         if (!SECTION_TITLES[section]) return
         activeSection = section
         els.panelTitle.textContent = SECTION_TITLES[section]
-        els.saveSettingsBtn.hidden = section === 'workspaces'
+        els.saveSettingsBtn.hidden = section === 'workspaces' || section === 'users'
         for (const item of els.navItems) {
           item.classList.toggle('is-active', item.dataset.section === section)
         }
@@ -269,6 +580,9 @@
         setSettingsStatus('')
         if (section === 'workspaces') {
           loadWorkspaces().catch((e) => setSettingsStatus(String(e.message || e), true))
+        }
+        if (section === 'users') {
+          loadUsers().catch((e) => setSettingsStatus(String(e.message || e), true))
         }
       }
 
@@ -343,39 +657,40 @@
             detail.className = 'workspace-member-panel'
             const appointRow = document.createElement('div')
             appointRow.className = 'workspace-member-add'
-            const appointInput = document.createElement('input')
-            appointInput.type = 'text'
-            appointInput.placeholder = '用户 id'
-            appointInput.autocomplete = 'off'
-            appointInput.setAttribute('aria-label', `指定 ${ws.name} 的首任管理员`)
             const appointBtn = document.createElement('button')
             appointBtn.type = 'button'
             appointBtn.className = 'btn btn-primary'
             appointBtn.textContent = '指定管理员'
             appointBtn.addEventListener('click', async () => {
-              const userId = (appointInput.value || '').trim()
-              if (!userId) {
-                setSettingsStatus('请填写要指定的用户 id', true)
-                return
-              }
-              if (!confirm(`将「${userId}」指定为「${ws.name}」的工作区管理员？`)) return
+              const picked = await openUserPicker({
+                title: `指定「${ws.name}」首任管理员`,
+                confirmLabel: '指定',
+                multiple: false,
+                isSystemAdmin: true,
+                roleOptions: false,
+              })
+              if (!picked?.userIds?.length) return
+              const user = picked.users[0]
+              const userId = picked.userIds[0]
+              const shown = formatUserLabel(user || { id: userId }, { isSystemAdmin: true })
+              if (!confirm(`将「${shown}」指定为「${ws.name}」的工作区管理员？`)) return
               try {
                 await appointWorkspaceAdmin(ws.id, userId)
-                setSettingsStatus(`已指定 ${userId} 为工作区管理员`)
+                setSettingsStatus(`已指定 ${shown} 为工作区管理员`)
                 await loadWorkspaces()
                 await mountWorkspaceSwitcher()
               } catch (e) {
                 setSettingsStatus(String(e.message || e), true)
               }
             })
-            appointRow.append(appointInput, appointBtn)
+            appointRow.appendChild(appointBtn)
             detail.appendChild(appointRow)
             if (pending.length) {
               await renderAdminApplications(detail, ws.id, pending)
             } else {
               const tip = document.createElement('p')
               tip.className = 'hint'
-              tip.textContent = '尚无管理员。可直接指定，或等待他人提交「成为工作区管理员」申请后再批准。'
+              tip.textContent = '尚无管理员。可搜选用户指定，或等待他人提交「成为工作区管理员」申请后再批准。'
               detail.appendChild(tip)
             }
             li.appendChild(detail)
@@ -399,7 +714,7 @@
           const row = document.createElement('div')
           row.className = 'workspace-member-row workspace-member-row-pending'
           const label = document.createElement('span')
-          label.textContent = `${req.displayName}（${req.userId}）`
+          label.textContent = formatUserLabel(req, { isSystemAdmin: true })
           const approveBtn = document.createElement('button')
           approveBtn.type = 'button'
           approveBtn.className = 'btn btn-primary'
@@ -407,7 +722,9 @@
           approveBtn.addEventListener('click', async () => {
             try {
               await approveJoinRequest(workspaceId, req.id, 'workspace_admin')
-              setSettingsStatus(`已批准 ${req.displayName} 为工作区管理员`)
+              setSettingsStatus(
+                `已批准 ${formatUserLabel(req, { isSystemAdmin: true })} 为工作区管理员`,
+              )
               await loadWorkspaces()
             } catch (e) {
               setSettingsStatus(String(e.message || e), true)
@@ -613,6 +930,114 @@
           setSettingsStatus(String(e.message || e), true)
         } finally {
           els.workspaceCreateBtn.disabled = false
+        }
+      })
+
+      async function downloadTemplate(format) {
+        try {
+          await downloadUserImportTemplate(format)
+          setSettingsStatus(
+            format === 'csv' ? '已下载 CSV 模板' : '已下载 Excel 模板（请按列填写后导入）',
+          )
+        } catch (e) {
+          setSettingsStatus(
+            e.message === 'xlsx_load_failed'
+              ? '无法生成 Excel 模板，请改下 CSV'
+              : String(e.message || e),
+            true,
+          )
+        }
+      }
+
+      els.userTemplateBtn.addEventListener('click', () => downloadTemplate('xlsx'))
+      els.userImportOpenBtn.addEventListener('click', () => openUserImport())
+      els.userImportCloseBtn.addEventListener('click', () => closeUserImport())
+      els.userImportSheet.addEventListener('cancel', (e) => {
+        e.preventDefault()
+        closeUserImport()
+      })
+      els.userImportTemplateBtn.addEventListener('click', () => downloadTemplate('xlsx'))
+      els.userImportCsvTemplateBtn.addEventListener('click', () => downloadTemplate('csv'))
+      els.userImportBackBtn.addEventListener('click', () => {
+        importDraft = []
+        els.userImportFile.value = ''
+        setImportStatus('')
+        showImportStep('guide')
+      })
+      els.userImportAddRowBtn.addEventListener('click', () => {
+        importDraft.push({ id: '', displayName: '', phone: '' })
+        renderImportPreview()
+      })
+      els.userImportFile.addEventListener('change', async () => {
+        const file = els.userImportFile.files?.[0]
+        if (!file) return
+        setImportStatus('解析中…')
+        try {
+          const { rows } = await parseUserImportFile(file)
+          if (!rows.length) {
+            setImportStatus('文件里没有有效数据行', true)
+            return
+          }
+          importDraft = rows.map((r) => ({
+            id: r.id || '',
+            displayName: r.displayName || '',
+            phone: r.phone || '',
+          }))
+          showImportStep('preview')
+          renderImportPreview()
+          setImportStatus('')
+        } catch (e) {
+          const msg = String(e.message || e)
+          const friendly =
+            msg === 'missing_required_columns'
+              ? '未找到必填列（id / 显示名）。请检查表头。'
+              : msg === 'empty_sheet'
+                ? '表格为空'
+                : msg === 'unsupported_file'
+                  ? '仅支持 CSV 或 Excel（.csv / .xlsx / .xls）'
+                  : msg === 'xlsx_load_failed'
+                    ? '无法加载 Excel 解析库'
+                    : msg
+          setImportStatus(friendly, true)
+        } finally {
+          els.userImportFile.value = ''
+        }
+      })
+      els.userImportConfirmBtn.addEventListener('click', async () => {
+        const known = new Set(cachedUsers.map((u) => u.id))
+        const seen = new Set()
+        const payload = []
+        for (const row of importDraft) {
+          const meta = importRowMeta(row, known)
+          if (!meta.ok) continue
+          const id = row.id.trim()
+          if (seen.has(id)) continue
+          seen.add(id)
+          const item = { id, displayName: row.displayName.trim() }
+          const phone = (row.phone || '').trim()
+          if (phone) item.phone = phone
+          payload.push(item)
+        }
+        if (!payload.length) {
+          setImportStatus('没有可入库的有效行', true)
+          return
+        }
+        if (!confirm(`确认导入 ${payload.length} 条用户信息？`)) return
+        els.userImportConfirmBtn.disabled = true
+        setImportStatus('入库中…')
+        try {
+          const result = await importUsers(payload)
+          setSettingsStatus(
+            `已导入：新建 ${result.created}，更新 ${result.updated}${
+              result.skipped ? `，跳过 ${result.skipped}` : ''
+            }`,
+          )
+          closeUserImport()
+          await loadUsers()
+        } catch (e) {
+          setImportStatus(String(e.message || e), true)
+        } finally {
+          els.userImportConfirmBtn.disabled = false
         }
       })
 
