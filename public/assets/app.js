@@ -4,7 +4,7 @@
 export const PRODUCT_NAME = 'waxfolio'
 export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.2.2'
+export const APP_VERSION = '0.3.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -1339,8 +1339,27 @@ export async function deleteFolder(id) {
   const res = await fetch(foldersApiUrl(`/${id}`), { method: 'DELETE' })
   if (!res.ok && res.status !== 204) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(data.error || 'folder_delete_failed')
+    throw new Error(data.message || data.error || 'folder_delete_failed')
   }
+}
+
+const FOLDER_ERROR_ZH = {
+  folder_not_empty: '目录内仍有内容，无法彻底删除；请先将整棵目录移入回收站。',
+  not_in_trash: '请先将目录移入回收站后再彻底删除。',
+  folder_in_trash: '该目录已在回收站中。',
+  invalid_parent: '不能移动到自身或其子目录下。',
+  parent_not_found: '目标父目录不存在。',
+  folder_not_found: '目录不存在或已删除。',
+  workspace_mismatch: '不能跨工作区移动目录。',
+  invalid_name: '目录名称无效。',
+  patch_failed: '更新目录失败。',
+  folder_delete_failed: '删除目录失败。',
+}
+
+export function folderErrorMessage(err) {
+  const raw = String(err?.message || err || '').trim()
+  const key = raw.toLowerCase().replace(/\s+/g, '_')
+  return FOLDER_ERROR_ZH[key] || raw || '操作失败'
 }
 
 export async function restoreFolder(id) {
@@ -1485,9 +1504,260 @@ export const FOLDER_ICO = bi('folder-fill', 'tree-glyph folder-ico')
 export const FILE_ICO = bi('file-earmark-pdf-fill', 'tree-glyph file-ico')
 export const PLUS_ICO = bi('plus-lg', 'ui-ico')
 export const REFRESH_ICO = bi('arrow-clockwise', 'ui-ico')
+export const THREE_DOTS_ICO = bi('three-dots', 'ui-ico')
 
 export function treeTwistMarkup(isOpen) {
   return bi(isOpen ? 'chevron-down' : 'chevron-right', 'tree-twist-ico')
+}
+
+/**
+ * Styled confirm dialog (native `<dialog class="sheet">`).
+ * @param {{
+ *   title?: string,
+ *   lead?: string,
+ *   hint?: string,
+ *   confirmLabel?: string,
+ *   cancelLabel?: string,
+ *   danger?: boolean,
+ *   highlights?: Array<{ label: string, value: string, kind?: 'file' | 'folder' | 'text' }>,
+ * }} [opts]
+ * @returns {Promise<boolean>}
+ */
+export function openConfirmSheet(opts = {}) {
+  const title = opts.title || '请确认'
+  const confirmLabel = opts.confirmLabel || '确认'
+  const cancelLabel = opts.cancelLabel || '取消'
+  const danger = Boolean(opts.danger)
+
+  return new Promise((resolve) => {
+    const existing = document.getElementById('confirmSheet')
+    if (existing) existing.remove()
+
+    const dialog = document.createElement('dialog')
+    dialog.id = 'confirmSheet'
+    dialog.className = 'sheet sheet-confirm'
+
+    const inner = document.createElement('div')
+    inner.className = 'sheet-inner'
+
+    const head = document.createElement('header')
+    head.className = 'sheet-head'
+    const h2 = document.createElement('h2')
+    h2.textContent = title
+    head.appendChild(h2)
+
+    const body = document.createElement('div')
+    body.className = 'confirm-body'
+
+    if (opts.lead) {
+      const lead = document.createElement('p')
+      lead.className = 'confirm-lead'
+      lead.textContent = opts.lead
+      body.appendChild(lead)
+    }
+
+    const highlights = opts.highlights || []
+    if (highlights.length) {
+      const list = document.createElement('div')
+      list.className = 'confirm-highlights'
+      for (let i = 0; i < highlights.length; i += 1) {
+        const item = highlights[i]
+        if (i > 0) {
+          const sep = document.createElement('div')
+          sep.className = 'confirm-transfer'
+          sep.setAttribute('aria-hidden', 'true')
+          sep.textContent = '↓'
+          list.appendChild(sep)
+        }
+        const block = document.createElement('div')
+        block.className = 'confirm-highlight'
+        const label = document.createElement('span')
+        label.className = 'confirm-highlight-label'
+        label.textContent = item.label
+        const value = document.createElement('div')
+        value.className = 'confirm-highlight-value'
+        if (item.kind === 'file') {
+          value.classList.add('confirm-highlight-file')
+          value.innerHTML = FILE_ICO
+        } else if (item.kind === 'folder') {
+          value.classList.add('confirm-highlight-folder')
+          value.innerHTML = FOLDER_ICO
+        }
+        const text = document.createElement('span')
+        text.className = 'confirm-highlight-text'
+        text.textContent = item.value
+        value.appendChild(text)
+        block.append(label, value)
+        list.appendChild(block)
+      }
+      body.appendChild(list)
+    }
+
+    if (opts.hint) {
+      const hint = document.createElement('p')
+      hint.className = 'hint confirm-hint'
+      hint.textContent = opts.hint
+      body.appendChild(hint)
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'confirm-actions'
+    const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
+    cancelBtn.className = 'btn btn-ghost'
+    cancelBtn.textContent = cancelLabel
+    const confirmBtn = document.createElement('button')
+    confirmBtn.type = 'button'
+    confirmBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary'
+    confirmBtn.textContent = confirmLabel
+    actions.append(cancelBtn, confirmBtn)
+
+    inner.append(head, body, actions)
+    dialog.appendChild(inner)
+    document.body.appendChild(dialog)
+
+    let settled = false
+    function finish(ok) {
+      if (settled) return
+      settled = true
+      dialog.close()
+      dialog.remove()
+      resolve(ok)
+    }
+
+    cancelBtn.addEventListener('click', () => finish(false))
+    confirmBtn.addEventListener('click', () => finish(true))
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault()
+      finish(false)
+    })
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) finish(false)
+    })
+
+    dialog.showModal()
+    confirmBtn.focus()
+  })
+}
+
+/** Confirm sidebar drag-move with emphasized file + folder rows. */
+export function confirmFileTreeMove(fileName, targetLabel) {
+  return openConfirmSheet({
+    title: '移动文件',
+    lead: '确认将文件移到以下目录',
+    highlights: [
+      { label: '文件', value: fileName, kind: 'file' },
+      { label: '目标目录', value: targetLabel, kind: 'folder' },
+    ],
+    hint: '取消则保持原位置不变。',
+    confirmLabel: '移动',
+    cancelLabel: '取消',
+  })
+}
+
+export const TREE_FILE_DRAG_MIME = 'application/x-waxfolio-file-id'
+
+/**
+ * Sidebar tree: drag files onto folder rows (data-tree-drop) with confirm on drop.
+ * @param {HTMLElement} root
+ * @param {{
+ *   isEnabled?: () => boolean,
+ *   getFileById: (id: string) => { id: string, originalName: string, folderId?: string|null } | undefined,
+ *   folderLabel: (folderId: string | null) => string,
+ *   onMove: (fileId: string, folderId: string | null) => Promise<void>,
+ *   confirmMove?: (fileName: string, targetLabel: string) => boolean | Promise<boolean>,
+ * }} opts
+ */
+export function mountTreeFileMoveDnD(root, opts) {
+  if (!root || root.dataset.treeMoveDnD === '1') return
+  root.dataset.treeMoveDnD = '1'
+
+  const isEnabled = opts.isEnabled || (() => true)
+  const confirmMove = opts.confirmMove || confirmFileTreeMove
+
+  let activeDrop = null
+
+  function clearDropHighlight() {
+    if (activeDrop) {
+      activeDrop.classList.remove('is-tree-drop-target')
+      activeDrop = null
+    }
+  }
+
+  function parseDropTarget(el) {
+    const raw = el?.getAttribute?.('data-tree-drop')
+    if (!raw) return undefined
+    if (raw === 'unfiled') return null
+    return raw
+  }
+
+  root.addEventListener('dragstart', (e) => {
+    if (!isEnabled()) return
+    const btn = e.target.closest('.tree-children button[data-id]')
+    if (!btn || !root.contains(btn)) return
+    const id = btn.dataset.id
+    if (!id) return
+    e.dataTransfer.setData(TREE_FILE_DRAG_MIME, id)
+    e.dataTransfer.setData('text/plain', id)
+    e.dataTransfer.effectAllowed = 'move'
+    btn.classList.add('is-tree-dragging')
+  })
+
+  root.addEventListener('dragend', (e) => {
+    clearDropHighlight()
+    e.target.closest?.('button[data-id]')?.classList.remove('is-tree-dragging')
+  })
+
+  root.addEventListener('dragover', (e) => {
+    if (!isEnabled()) return
+    const types = e.dataTransfer?.types
+    if (
+      !types ||
+      (![...types].includes(TREE_FILE_DRAG_MIME) && ![...types].includes('text/plain'))
+    )
+      return
+    const zone = e.target.closest('[data-tree-drop]')
+    if (!zone || !root.contains(zone) || zone.closest('.tree-trash')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    if (zone !== activeDrop) {
+      clearDropHighlight()
+      activeDrop = zone
+      zone.classList.add('is-tree-drop-target')
+    }
+  })
+
+  root.addEventListener('dragleave', (e) => {
+    const zone = e.target.closest?.('[data-tree-drop]')
+    if (zone && zone === activeDrop && !zone.contains(e.relatedTarget)) clearDropHighlight()
+  })
+
+  root.addEventListener('drop', async (e) => {
+    if (!isEnabled()) return
+    const zone = e.target.closest('[data-tree-drop]')
+    if (!zone || !root.contains(zone) || zone.closest('.tree-trash')) return
+    e.preventDefault()
+    e.stopPropagation()
+    clearDropHighlight()
+
+    const fileId =
+      e.dataTransfer.getData(TREE_FILE_DRAG_MIME) || e.dataTransfer.getData('text/plain')
+    if (!fileId) return
+    const file = opts.getFileById(fileId)
+    if (!file) return
+
+    const targetFolderId = parseDropTarget(zone)
+    if (targetFolderId === undefined) return
+
+    const current = file.folderId ?? null
+    if (current === targetFolderId) return
+
+    const targetLabel = opts.folderLabel(targetFolderId)
+    const ok = await Promise.resolve(confirmMove(file.originalName, targetLabel))
+    if (!ok) return
+
+    await opts.onMove(fileId, targetFolderId)
+  })
 }
 
 /** Soft-delete file into trash. */

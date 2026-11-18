@@ -80,7 +80,9 @@
 
         <section class="main">
           <div class="main-toolbar">
-            <h1 id="panelTitle">目录</h1>
+            <div class="panel-head">
+              <nav class="folder-breadcrumb" id="panelBreadcrumb" aria-label="目录路径"></nav>
+            </div>
             <div class="topbar-spacer"></div>
             <label class="search-field search-field-inline" id="tableSearchWrap">
               <span class="visually-hidden">搜索表格</span>
@@ -100,7 +102,9 @@
                   <button type="button" class="btn btn-ghost" id="subFolderBtn">新建子目录</button>
                   <button type="button" class="btn btn-danger" id="deleteFolderBtn">删除目录</button>
                 </div>
-                <p class="hint">删除目录会将其与下级目录、其中的文件一并移入回收站，可稍后恢复。</p>
+                <p class="hint" id="folderCardHint">
+                  侧栏点目录名折叠展开；点「⋯」或双击目录名可打开操作菜单。删除会将此目录及下级目录、文件一并移入回收站。
+                </p>
               </div>
 
               <div class="admin-card" id="uploadCard">
@@ -181,6 +185,8 @@
         createFolder,
         deleteFile,
         deleteFolder,
+        folderErrorMessage,
+        THREE_DOTS_ICO,
         fetchAuthStatus,
         flashStatus,
         folderPathMap,
@@ -195,6 +201,7 @@
         listWorkspaceMembers,
         listWorkspaces,
         mountSystemMenu,
+        mountTreeFileMoveDnD,
         mountWorkspaceSwitcher,
         moveFile,
         openUserPicker,
@@ -245,7 +252,7 @@
         tableSearch: document.getElementById('tableSearch'),
         metaSheet: document.getElementById('metaSheet'),
         metaGrid: document.getElementById('metaGrid'),
-        panelTitle: document.getElementById('panelTitle'),
+        panelBreadcrumb: document.getElementById('panelBreadcrumb'),
         adminBody: document.getElementById('adminBody'),
         filesSidebar: document.getElementById('filesSidebar'),
         sectionSwitch: document.getElementById('sectionSwitch'),
@@ -268,6 +275,7 @@
         renameFolderBtn: document.getElementById('renameFolderBtn'),
         subFolderBtn: document.getElementById('subFolderBtn'),
         deleteFolderBtn: document.getElementById('deleteFolderBtn'),
+        folderCardHint: document.getElementById('folderCardHint'),
         filesCard: document.getElementById('filesCard'),
       }
 
@@ -449,7 +457,7 @@
           tab.setAttribute('aria-selected', active ? 'true' : 'false')
         }
 
-        if (onMembers) els.panelTitle.textContent = MEMBERS_VIEW_LABEL[membersView] || '成员'
+        if (onMembers) paintPanelBreadcrumb()
 
         if (syncHash) {
           const hash = onMembers ? '#members' : '#files'
@@ -462,7 +470,7 @@
         if (fromUser) membersUserPickedSection = true
         paintMembersNav()
         paintMembers()
-        if (adminSection === 'members') els.panelTitle.textContent = MEMBERS_VIEW_LABEL[membersView]
+        if (adminSection === 'members') paintPanelBreadcrumb()
       }
 
       function syncMembersQuery(value, source) {
@@ -572,7 +580,7 @@
         }
         paintMembersNav()
         paintMembers()
-        if (adminSection === 'members') els.panelTitle.textContent = MEMBERS_VIEW_LABEL[membersView]
+        if (adminSection === 'members') paintPanelBreadcrumb()
         return { pending }
       }
 
@@ -1107,6 +1115,11 @@
         return (els.tableSearch.value || els.sideSearch.value || '').trim().toLowerCase()
       }
 
+      function treeFileMoveEnabled() {
+        const ws = getCachedWorkspace(getCurrentWorkspaceId())
+        return adminSection === 'files' && workspaceHasWrite(ws) && !isTrashView()
+      }
+
       function isTrashView() {
         return selected === 'trash'
       }
@@ -1121,6 +1134,187 @@
           return null
         }
         return allFolders.find((f) => f.id === selected) || null
+      }
+
+      function collectSubtreeFolderIds(rootId) {
+        const childrenOf = new Map()
+        for (const f of allFolders) {
+          const key = f.parentId ?? ''
+          if (!childrenOf.has(key)) childrenOf.set(key, [])
+          childrenOf.get(key).push(f.id)
+        }
+        const out = new Set([rootId])
+        const stack = [rootId]
+        while (stack.length) {
+          const id = stack.pop()
+          for (const kid of childrenOf.get(id) || []) {
+            if (!out.has(kid)) {
+              out.add(kid)
+              stack.push(kid)
+            }
+          }
+        }
+        return out
+      }
+
+      function folderSubtreeStats(folderId) {
+        const ids = collectSubtreeFolderIds(folderId)
+        let files = 0
+        for (const f of allFiles) {
+          if (f.folderId && ids.has(f.folderId)) files += 1
+        }
+        return { subfolders: Math.max(0, ids.size - 1), files }
+      }
+
+      function selectFolderScope(folderId) {
+        selected = folderId
+        focusedFileId = null
+        for (const f of folderAncestorChain(folderId)) {
+          collapsed.delete(f.id)
+        }
+        render()
+      }
+
+      let folderOpsMenuEl = null
+      let folderOpsMenuAnchor = null
+
+      function closeFolderOpsMenu() {
+        if (folderOpsMenuEl) {
+          folderOpsMenuEl.remove()
+          folderOpsMenuEl = null
+        }
+        if (folderOpsMenuAnchor) {
+          folderOpsMenuAnchor.setAttribute('aria-expanded', 'false')
+          folderOpsMenuAnchor = null
+        }
+      }
+
+      function openFolderOpsMenu(folder, anchor) {
+        closeFolderOpsMenu()
+        const stats = folderSubtreeStats(folder.id)
+        const menu = document.createElement('div')
+        menu.className = 'tree-ops-menu'
+        menu.id = 'folderOpsMenu'
+        menu.setAttribute('role', 'menu')
+        const items = [
+          { id: 'open', label: '打开此目录' },
+          { id: 'rename', label: '重命名…' },
+          { id: 'sub', label: '新建子目录…' },
+          { id: 'move', label: '移动到…' },
+          { id: 'delete', label: '删除目录…', danger: true },
+        ]
+        for (const item of items) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'tree-ops-menu-item' + (item.danger ? ' is-danger' : '')
+          btn.setAttribute('role', 'menuitem')
+          btn.dataset.action = item.id
+          btn.textContent = item.label
+          menu.appendChild(btn)
+        }
+        const meta = document.createElement('p')
+        meta.className = 'tree-ops-menu-meta'
+        meta.textContent =
+          stats.subfolders || stats.files
+            ? `${stats.subfolders} 个子目录 · ${stats.files} 个文件`
+            : '空目录'
+        menu.appendChild(meta)
+        document.body.appendChild(menu)
+        folderOpsMenuEl = menu
+        folderOpsMenuAnchor = anchor
+        anchor.setAttribute('aria-expanded', 'true')
+        const rect = anchor.getBoundingClientRect()
+        const top = rect.bottom + 4
+        let left = rect.right - menu.offsetWidth
+        left = Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8))
+        menu.style.top = `${top}px`
+        menu.style.left = `${left}px`
+
+        menu.addEventListener('click', async (e) => {
+          const action = e.target.closest('[data-action]')?.dataset?.action
+          if (!action) return
+          closeFolderOpsMenu()
+          if (action === 'open') selectFolderScope(folder.id)
+          else if (action === 'rename') renameFolderById(folder.id)
+          else if (action === 'sub') promptNewFolder(folder.id)
+          else if (action === 'move') promptMoveFolder(folder.id)
+          else if (action === 'delete') deleteFolderById(folder.id)
+        })
+
+        const onPointer = (e) => {
+          if (menu.contains(e.target) || anchor.contains(e.target)) return
+          closeFolderOpsMenu()
+          document.removeEventListener('click', onPointer, true)
+        }
+        requestAnimationFrame(() => document.addEventListener('click', onPointer, true))
+      }
+
+      async function renameFolderById(folderId) {
+        const folder = allFolders.find((f) => f.id === folderId)
+        if (!folder) return
+        const next = prompt('新目录名', folder.name)
+        if (next == null) return
+        const name = next.trim()
+        if (!name || name === folder.name) return
+        try {
+          await patchFolder(folder.id, { name })
+          setStatus(`目录已重命名为「${name}」`)
+          await refresh()
+        } catch (e) {
+          setStatus(folderErrorMessage(e), true)
+        }
+      }
+
+      async function deleteFolderById(folderId) {
+        const folder = allFolders.find((f) => f.id === folderId)
+        if (!folder) return
+        const stats = folderSubtreeStats(folder.id)
+        const parts = []
+        if (stats.subfolders) parts.push(`${stats.subfolders} 个子目录`)
+        if (stats.files) parts.push(`${stats.files} 个文件`)
+        const scope = parts.length ? `（含 ${parts.join('、')}）` : '（空目录）'
+        if (!confirm(`将「${folder.name}」${scope}移入回收站？可稍后在回收站恢复。`)) return
+        try {
+          await deleteFolder(folder.id)
+          if (selected === folder.id) selected = 'all'
+          setStatus(`已移入回收站：${folder.name}`)
+          await refresh()
+        } catch (e) {
+          setStatus(folderErrorMessage(e), true)
+        }
+      }
+
+      async function promptMoveFolder(folderId) {
+        const folder = allFolders.find((f) => f.id === folderId)
+        if (!folder) return
+        const blocked = collectSubtreeFolderIds(folder.id)
+        const options = [{ id: '', label: '（根目录）' }]
+        const sorted = [...allFolders]
+          .filter((f) => !blocked.has(f.id) && f.id !== folder.id)
+          .sort((a, b) =>
+            (pathMap.get(a.id) || a.name).localeCompare(pathMap.get(b.id) || b.name, 'zh'),
+          )
+        for (const f of sorted) {
+          options.push({ id: f.id, label: pathMap.get(f.id) || f.name })
+        }
+        const lines = options.map((o, i) => `${i}. ${o.label}`)
+        const raw = prompt(`将「${folder.name}」移动到：\n${lines.join('\n')}\n\n输入序号`)
+        if (raw == null) return
+        const idx = Number(raw.trim())
+        if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) {
+          setStatus('请输入有效序号', true)
+          return
+        }
+        const parentId = options[idx].id || null
+        if ((parentId || null) === (folder.parentId || null)) return
+        try {
+          await patchFolder(folder.id, { parentId })
+          selectFolderScope(folder.id)
+          setStatus('目录已移动')
+          await refresh()
+        } catch (e) {
+          setStatus(folderErrorMessage(e), true)
+        }
       }
 
       function filesForView() {
@@ -1141,8 +1335,101 @@
         return { folders, files }
       }
 
+      function folderAncestorChain(folderId) {
+        const chain = []
+        let cur = allFolders.find((f) => f.id === folderId)
+        while (cur) {
+          chain.unshift(cur)
+          cur = cur.parentId ? allFolders.find((f) => f.id === cur.parentId) : null
+        }
+        return chain
+      }
+
+      function breadcrumbSep() {
+        const span = document.createElement('span')
+        span.className = 'folder-breadcrumb-sep'
+        span.textContent = '/'
+        span.setAttribute('aria-hidden', 'true')
+        return span
+      }
+
+      function breadcrumbCurrent(label) {
+        const span = document.createElement('span')
+        span.className = 'folder-breadcrumb-current'
+        span.textContent = label
+        span.setAttribute('aria-current', 'location')
+        return span
+      }
+
+      function breadcrumbLink(scopeId, label) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'folder-breadcrumb-link'
+        btn.textContent = label
+        btn.title = label
+        btn.addEventListener('click', () => navigateFolderScope(scopeId))
+        return btn
+      }
+
+      function navigateFolderScope(scopeId) {
+        if (scopeId === 'all') {
+          selected = 'all'
+          focusedFileId = null
+          render()
+          return
+        }
+        if (scopeId === 'unfiled') {
+          selected = 'unfiled'
+          focusedFileId = null
+          render()
+          return
+        }
+        selectFolderScope(scopeId)
+      }
+
+      function paintPanelBreadcrumb() {
+        const nav = els.panelBreadcrumb
+        if (!nav) return
+        nav.replaceChildren()
+
+        if (adminSection === 'members') {
+          nav.appendChild(breadcrumbCurrent(MEMBERS_VIEW_LABEL[membersView] || '成员'))
+          return
+        }
+
+        if (isTrashView()) {
+          nav.appendChild(breadcrumbCurrent('回收站'))
+          return
+        }
+
+        if (selected === 'all') {
+          nav.appendChild(breadcrumbCurrent('全部文件'))
+        } else {
+          nav.appendChild(breadcrumbLink('all', '全部文件'))
+        }
+
+        if (selected === 'unfiled') {
+          nav.appendChild(breadcrumbSep())
+          nav.appendChild(breadcrumbCurrent('未分类'))
+          return
+        }
+
+        const folder = selectedFolder()
+        if (!folder) return
+
+        const chain = folderAncestorChain(folder.id)
+        for (const f of chain) {
+          nav.appendChild(breadcrumbSep())
+          if (f.id === folder.id) nav.appendChild(breadcrumbCurrent(f.name))
+          else nav.appendChild(breadcrumbLink(f.id, f.name))
+        }
+      }
+
       function updateChrome() {
-        if (adminSection === 'members') return
+        if (adminSection === 'members') {
+          paintPanelBreadcrumb()
+          return
+        }
         const trash = isTrashView()
         const folder = selectedFolder()
         els.folderCard.hidden = !folder || trash
@@ -1150,25 +1437,32 @@
         els.filesCard.hidden = false
         syncTreeFileActions({ blocked: false, trash })
 
+        paintPanelBreadcrumb()
+
         if (trash) {
-          els.panelTitle.textContent = '回收站'
           els.filesCardTitle.textContent = '已删除'
           return
         }
 
         els.filesCardTitle.textContent = '已存文件'
         if (selected === 'all') {
-          els.panelTitle.textContent = '目录'
           els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
         } else if (selected === 'unfiled') {
-          els.panelTitle.textContent = '未分类'
           els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
         } else if (folder) {
-          els.panelTitle.textContent = folder.name
           els.uploadHint.textContent = `可一次选择多个 PDF，最多 20 个。将保存到「${pathMap.get(folder.id) || folder.name}」。`
+          if (els.folderCardHint) {
+            const stats = folderSubtreeStats(folder.id)
+            const bits = []
+            if (stats.subfolders) bits.push(`${stats.subfolders} 个子目录`)
+            if (stats.files) bits.push(`${stats.files} 个文件`)
+            els.folderCardHint.textContent = bits.length
+              ? `当前含 ${bits.join('、')}。删除会将整棵目录树移入回收站，可恢复。`
+              : '当前为空目录，可直接删除。'
+          }
         } else {
           selected = 'all'
-          els.panelTitle.textContent = '目录'
+          paintPanelBreadcrumb()
         }
       }
 
@@ -1251,17 +1545,27 @@
           .join(' ')
         btn.innerHTML = `${FILE_ICO}<span class="file-name"></span>`
         btn.querySelector('.file-name').textContent = f.originalName
-        btn.title = f.visible === false ? '已隐藏' : f.originalName
+        const baseTitle = f.visible === false ? '已隐藏' : f.originalName
+        btn.title = treeFileMoveEnabled()
+          ? `${baseTitle}（拖到目录行可移动）`
+          : baseTitle
+        if (treeFileMoveEnabled()) {
+          btn.draggable = true
+          btn.classList.add('tree-file-draggable')
+        }
         btn.addEventListener('click', () => selectFileLocation(f))
         return btn
       }
 
-      function makeFolderRow(node) {
+      function makeFolderRow(node, depth = 0) {
         const { folder, files, children } = node
         const li = document.createElement('li')
         li.className = 'tree-node'
         const row = document.createElement('div')
-        row.className = 'tree-row'
+        row.className = 'tree-row tree-row-folder'
+        row.setAttribute('data-tree-drop', folder.id)
+        row.style.paddingLeft = depth > 0 ? `${depth * 18}px` : ''
+        if (selected === folder.id) row.classList.add('is-scope')
         const isOpen = !collapsed.has(folder.id)
         const twist = document.createElement('button')
         twist.type = 'button'
@@ -1274,20 +1578,44 @@
         })
         const btn = document.createElement('button')
         btn.type = 'button'
-        btn.className = `tree-folder${selected === folder.id ? ' active' : ''}`
+        btn.className = 'tree-folder'
         btn.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
         btn.querySelector('.file-name').textContent = folder.name
-        btn.addEventListener('click', () => toggleTreeBranch(folder.id))
-        row.append(twist, btn)
+        btn.title = folder.name
+        btn.addEventListener('dblclick', (e) => {
+          e.preventDefault()
+          selectFolderScope(folder.id)
+        })
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('.tree-twist, .tree-folder-actions')) return
+          toggleTreeBranch(folder.id)
+        })
+        const actions = document.createElement('div')
+        actions.className = 'tree-folder-actions tree-inline-actions'
+        const menuBtn = document.createElement('button')
+        menuBtn.type = 'button'
+        menuBtn.className = 'btn-icon tree-folder-menu'
+        menuBtn.title = '目录操作'
+        menuBtn.setAttribute('aria-label', '目录操作')
+        menuBtn.setAttribute('aria-haspopup', 'menu')
+        menuBtn.setAttribute('aria-expanded', 'false')
+        menuBtn.innerHTML = THREE_DOTS_ICO
+        menuBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          openFolderOpsMenu(folder, menuBtn)
+        })
+        actions.appendChild(menuBtn)
+        row.append(twist, btn, actions)
         li.appendChild(row)
 
         if (isOpen) {
           const kids = document.createElement('ul')
           kids.className = 'tree-children'
-          for (const child of children) kids.appendChild(makeFolderRow(child))
+          for (const child of children) kids.appendChild(makeFolderRow(child, depth + 1))
           for (const f of files) {
             if (query() && !f.originalName.toLowerCase().includes(query())) continue
             const fileLi = document.createElement('li')
+            fileLi.style.paddingLeft = `${(depth + 1) * 18}px`
             fileLi.appendChild(makeFileButton(f))
             kids.appendChild(fileLi)
           }
@@ -1301,6 +1629,7 @@
         li.className = 'tree-node'
         const row = document.createElement('div')
         row.className = 'tree-row'
+        row.setAttribute('data-tree-drop', 'unfiled')
         const isOpen = !collapsed.has(UNFILED_TREE_ID)
         const twist = document.createElement('button')
         twist.type = 'button'
@@ -1823,7 +2152,7 @@
           setStatus(`已创建目录「${folder.name}」`)
           await refresh()
         } catch (e) {
-          setStatus(String(e.message || e), true)
+          setStatus(folderErrorMessage(e), true)
         }
       }
 
@@ -1862,43 +2191,46 @@
       els.subFolderBtn.addEventListener('click', () => {
         const folder = selectedFolder()
         if (folder) promptNewFolder(folder.id)
+        else setStatus('请先用侧栏「⋯」或双击打开一个目录', true)
       })
-      els.renameFolderBtn.addEventListener('click', async () => {
+      els.renameFolderBtn.addEventListener('click', () => {
         const folder = selectedFolder()
-        if (!folder) return
-        const next = prompt('新目录名', folder.name)
-        if (next == null) return
-        const name = next.trim()
-        if (!name || name === folder.name) return
-        try {
-          await patchFolder(folder.id, { name })
-          setStatus(`目录已重命名为「${name}」`)
-          await refresh()
-        } catch (e) {
-          setStatus(String(e.message || e), true)
-        }
-      })
-      els.deleteFolderBtn.addEventListener('click', async () => {
-        const folder = selectedFolder()
-        if (!folder) return
-        if (
-          !confirm(
-            `将目录「${folder.name}」及其下级目录、文件移入回收站？`,
-          )
-        ) {
+        if (!folder) {
+          setStatus('请先用侧栏「⋯」或双击打开一个目录', true)
           return
         }
-        try {
-          await deleteFolder(folder.id)
-          selected = 'trash'
-          setStatus('已移入回收站')
-          await refresh()
-        } catch (e) {
-          setStatus(String(e.message || e), true)
+        renameFolderById(folder.id)
+      })
+      els.deleteFolderBtn.addEventListener('click', () => {
+        const folder = selectedFolder()
+        if (!folder) {
+          setStatus('请先用侧栏「⋯」或双击打开一个目录', true)
+          return
         }
+        deleteFolderById(folder.id)
       })
       els.sideSearch.addEventListener('input', () => onSearchInput('side'))
       els.tableSearch.addEventListener('input', () => onSearchInput('table'))
+
+      mountTreeFileMoveDnD(els.treeRoot, {
+        isEnabled: treeFileMoveEnabled,
+        getFileById: (id) => allFiles.find((f) => f.id === id),
+        folderLabel: (folderId) =>
+          folderId ? pathMap.get(folderId) || allFolders.find((f) => f.id === folderId)?.name || folderId : '未分类',
+        onMove: async (fileId, folderId) => {
+          const file = allFiles.find((f) => f.id === fileId)
+          try {
+            await moveFile(fileId, folderId)
+            const label = folderId
+              ? pathMap.get(folderId) || folderId
+              : '未分类'
+            setStatus(`已将「${file?.originalName || fileId}」移至「${label}」`)
+            await refresh()
+          } catch (e) {
+            setStatus(String(e.message || e), true)
+          }
+        },
+      })
 
       els.sectionTabFiles.addEventListener('click', () => {
         showAdminSection('files', { syncHash: true, fromUser: true })

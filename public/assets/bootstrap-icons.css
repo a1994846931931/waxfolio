@@ -44,3 +44,6 @@
 .bi-plus-lg::before {
   content: '\f64d';
 }
+.bi-three-dots::before {
+  content: '\f5d4';
+}

@@ -183,12 +183,13 @@
         return btn
       }
 
-      function makeFolderRow(node) {
+      function makeFolderRow(node, depth = 0) {
         const { folder, files: folderFiles, children } = node
         const li = document.createElement('li')
         li.className = 'tree-node'
         const row = document.createElement('div')
-        row.className = 'tree-row'
+        row.className = 'tree-row tree-row-folder'
+        row.style.paddingLeft = depth > 0 ? `${depth * 18}px` : ''
         const isOpen = !collapsed.has(folder.id)
         const twist = document.createElement('button')
         twist.type = 'button'
@@ -204,16 +205,20 @@
         label.className = 'tree-folder'
         label.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
         label.querySelector('.file-name').textContent = folder.name
-        label.addEventListener('click', () => toggleTreeBranch(folder.id))
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('.tree-twist')) return
+          toggleTreeBranch(folder.id)
+        })
         row.append(twist, label)
         li.appendChild(row)
 
         if (isOpen) {
           const kids = document.createElement('ul')
           kids.className = 'tree-children'
-          for (const child of children) kids.appendChild(makeFolderRow(child))
+          for (const child of children) kids.appendChild(makeFolderRow(child, depth + 1))
           for (const f of folderFiles) {
             const fileLi = document.createElement('li')
+            fileLi.style.paddingLeft = `${(depth + 1) * 18}px`
             fileLi.appendChild(makeFileButton(f))
             kids.appendChild(fileLi)
           }
