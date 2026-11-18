@@ -11,10 +11,11 @@
       <header class="topbar">
         <div class="brand"><span class="brand-text">waxfolio</span></div>
         <nav class="nav" aria-label="主导航">
-          <a class="active" href="./">阅读</a>
-          <a href="./admin" hidden>工作区管理</a>
-          <a href="./me" data-nav="me" hidden>我的</a>
-          <a href="./settings" data-nav="settings" hidden>系统设置</a>
+          <a class="active" href="./"><span class="nav-label">阅读</span></a>
+          <a href="./admin" hidden><span class="nav-label">工作区管理</span></a>
+          <a href="./me" data-nav="me" hidden><span class="nav-label">我的</span></a>
+          <a href="./settings" data-nav="settings" hidden
+            ><span class="nav-label">系统设置</span></a>
         </nav>
         <div class="topbar-spacer"></div>
         <div class="topbar-note" hidden></div>
@@ -138,6 +139,13 @@
       const collapsed = new Set()
       const UNFILED_TREE_ID = 'unfiled'
 
+      function toggleTreeBranch(id, { allowed = true } = {}) {
+        if (!allowed) return
+        if (collapsed.has(id)) collapsed.delete(id)
+        else collapsed.add(id)
+        renderTree()
+      }
+
       function showDesert(show) {
         els.desert.hidden = !show
         els.viewerWrap.classList.toggle('is-on', !show)
@@ -189,14 +197,14 @@
         twist.innerHTML = treeTwistMarkup(isOpen)
         twist.addEventListener('click', (e) => {
           e.stopPropagation()
-          if (collapsed.has(folder.id)) collapsed.delete(folder.id)
-          else collapsed.add(folder.id)
-          renderTree()
+          toggleTreeBranch(folder.id)
         })
-        const label = document.createElement('div')
-        label.className = 'tree-folder-label'
+        const label = document.createElement('button')
+        label.type = 'button'
+        label.className = 'tree-folder'
         label.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
         label.querySelector('.file-name').textContent = folder.name
+        label.addEventListener('click', () => toggleTreeBranch(folder.id))
         row.append(twist, label)
         li.appendChild(row)
 
@@ -226,17 +234,18 @@
         twist.setAttribute('aria-label', isOpen ? '折叠' : '展开')
         twist.innerHTML = treeTwistMarkup(isOpen)
         twist.disabled = unfiledFiles.length === 0
+        const canToggleUnfiled = unfiledFiles.length > 0
         twist.addEventListener('click', (e) => {
           e.stopPropagation()
-          if (unfiledFiles.length === 0) return
-          if (collapsed.has(UNFILED_TREE_ID)) collapsed.delete(UNFILED_TREE_ID)
-          else collapsed.add(UNFILED_TREE_ID)
-          renderTree()
+          toggleTreeBranch(UNFILED_TREE_ID, { allowed: canToggleUnfiled })
         })
         const label = document.createElement('button')
         label.type = 'button'
         label.className = 'tree-folder tree-folder-unfiled'
         label.innerHTML = `${FOLDER_ICO}<span class="file-name">未分类</span>`
+        label.addEventListener('click', () =>
+          toggleTreeBranch(UNFILED_TREE_ID, { allowed: canToggleUnfiled }),
+        )
         row.append(twist, label)
         li.appendChild(row)
         if (isOpen && unfiledFiles.length) {
@@ -420,7 +429,7 @@
       })
 
       showDesert(true)
-      mountSystemMenu({ pageLabel: '阅读' })
+      mountSystemMenu({ pageLabel: '阅读', refreshBrand: false })
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
           selectedId = null

@@ -4,7 +4,7 @@
 export const PRODUCT_NAME = 'waxfolio'
 export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.2.1'
+export const APP_VERSION = '0.2.2'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -792,17 +792,27 @@ export async function rejectJoinRequest(workspaceId, requestId) {
  * Primary nav「工作区管理」：仅对至少管理一个工作区的人显示（open 模式始终显示）。
  * 系统管理员若不在任何区的 adminIds，不显示该入口（平台事务走「系统设置」）。
  */
+function ensureNavLabel(a, text) {
+  let label = a.querySelector('.nav-label')
+  if (!label) {
+    const badge = a.querySelector('.nav-attention')
+    a.replaceChildren()
+    label = document.createElement('span')
+    label.className = 'nav-label'
+    label.textContent = text
+    a.appendChild(label)
+    if (badge) a.appendChild(badge)
+    return
+  }
+  if (label.textContent !== text) label.textContent = text
+}
+
 export function applyAdminNavVisibility(canManageWorkspace) {
   const links = document.querySelectorAll('.nav a[href*="admin"]')
   for (const a of links) {
     a.hidden = !canManageWorkspace
-    if (!a.hidden) {
-      const badge = a.querySelector('.nav-attention')
-      // Keep label; re-attach badge after textContent wipe.
-      const label = document.createTextNode('工作区管理')
-      a.replaceChildren(label)
-      if (badge) a.appendChild(badge)
-    }
+    if (a.hidden) continue
+    ensureNavLabel(a, '工作区管理')
   }
 }
 
@@ -810,11 +820,22 @@ export function applyAdminNavVisibility(canManageWorkspace) {
  * Apply topbar / ⋯ menu visibility from /api/auth/status.
  * Hide what the current principal cannot use — no greyed dead ends.
  */
+let menuVisibilityKey = ''
+
 export function applyMenuVisibility(status) {
   const open = status?.mode === 'open'
   const signedIn = Boolean(open || status?.user)
   const sysAdmin = Boolean(open || status?.isSystemAdmin)
   const wsAdmin = Boolean(open || status?.canManageAnyWorkspace)
+  const key = [
+    open ? '1' : '0',
+    signedIn ? '1' : '0',
+    sysAdmin ? '1' : '0',
+    wsAdmin ? '1' : '0',
+    status?.devLoginEnabled ? '1' : '0',
+  ].join(':')
+  if (key === menuVisibilityKey) return
+  menuVisibilityKey = key
 
   applyAdminNavVisibility(wsAdmin)
 
@@ -848,13 +869,17 @@ function setAttentionBadge(el, count, ariaLabel) {
     badge?.remove()
     return
   }
+  const nextText = n > 9 ? '9+' : String(n)
   if (!badge) {
     badge = document.createElement('span')
     badge.className = 'nav-attention'
     el.appendChild(badge)
   }
-  badge.setAttribute('aria-label', ariaLabel || `${n} 条提醒`)
-  badge.textContent = n > 9 ? '9+' : String(n)
+  if (badge.textContent !== nextText) badge.textContent = nextText
+  const nextAria = ariaLabel || `${n} 条提醒`
+  if (badge.getAttribute('aria-label') !== nextAria) {
+    badge.setAttribute('aria-label', nextAria)
+  }
 }
 
 /** Pending count badge on「工作区管理」nav — only when > 0. */
@@ -1617,9 +1642,9 @@ export function applyBrand(settingsOrCfg, pageLabel) {
       img.alt = ''
       brandEl.prepend(img)
     }
-    text.textContent = title
+    if (text.textContent !== title) text.textContent = title
     if (logo) {
-      img.src = logo
+      if (img.getAttribute('src') !== logo) img.src = logo
       img.hidden = false
     } else {
       img.removeAttribute('src')
@@ -1627,7 +1652,8 @@ export function applyBrand(settingsOrCfg, pageLabel) {
     }
   }
 
-  document.title = pageLabel ? `${pageLabel} · ${title}` : title
+  const nextTitle = pageLabel ? `${pageLabel} · ${title}` : title
+  if (document.title !== nextTitle) document.title = nextTitle
 }
 
 /**
@@ -1636,7 +1662,16 @@ export function applyBrand(settingsOrCfg, pageLabel) {
  */
 export function mountSystemMenu(opts = {}) {
   const topbar = document.querySelector('.topbar')
-  if (!topbar || topbar.querySelector('[data-system-menu]')) return
+  if (!topbar) return
+  const refreshBrand = opts.refreshBrand !== false
+  if (topbar.querySelector('[data-system-menu]')) {
+    if (refreshBrand) {
+      fetchSettings()
+        .then(({ settings }) => applyBrand(settings, opts.pageLabel || ''))
+        .catch(() => {})
+    }
+    return
+  }
 
   const host = document.createElement('div')
   host.className = 'system-menu'
@@ -1738,10 +1773,11 @@ export function mountSystemMenu(opts = {}) {
     aboutSheet.showModal()
   })
 
-  // Soft brand refresh for any page that mounts the menu.
-  fetchSettings()
-    .then(({ settings }) => applyBrand(settings, opts.pageLabel || ''))
-    .catch(() => {})
+  if (refreshBrand) {
+    fetchSettings()
+      .then(({ settings }) => applyBrand(settings, opts.pageLabel || ''))
+      .catch(() => {})
+  }
 
   fetchAuthStatus()
     .then((status) => {

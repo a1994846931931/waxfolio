@@ -116,8 +116,13 @@ a {
   padding: 4px 10px;
   border-radius: var(--radius);
   font-size: 13px;
+  font-weight: 500;
   color: var(--ink-soft);
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.nav-label {
+  white-space: nowrap;
 }
 
 /* display:* above must not defeat the hidden attribute. */
@@ -762,7 +767,6 @@ a {
 .nav a.active {
   background: var(--bg-active);
   color: var(--ink);
-  font-weight: 500;
 }
 
 .topbar-spacer {
@@ -1349,7 +1353,7 @@ a {
 }
 
 .tree-children {
-  padding-left: 14px;
+  padding-left: 18px;
 }
 
 .tree-node {
@@ -1466,20 +1470,43 @@ a {
 .tree-folder,
 .tree-root > .tree-node > button,
 .tree-children > li > button {
-  width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
   border: 0;
   background: transparent;
-  padding: 5px 8px;
+  padding: 4px 8px;
+  min-height: 24px;
+  box-sizing: border-box;
   border-radius: var(--radius);
   color: var(--ink);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), transform var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease);
   min-width: 0;
   flex: 1;
+}
+
+.tree-root > .tree-node > button,
+.tree-folder {
+  width: 100%;
+}
+
+.tree-children > li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* Align file rows with folder label column (after twist). */
+.tree-children > li::before {
+  content: '';
+  flex: 0 0 18px;
+  width: 18px;
+}
+
+.tree-children > li > button {
+  width: auto;
 }
 
 .tree-folder:hover,
@@ -1517,20 +1544,17 @@ a {
   margin-bottom: 2px;
 }
 
-.tree-folder:active,
-.tree-children > li > button:active {
-  transform: scale(0.99);
-}
-
 .tree-files li button {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
   border: 0;
   background: transparent;
-  padding: 5px 8px;
+  padding: 4px 8px;
+  min-height: 24px;
+  box-sizing: border-box;
   border-radius: var(--radius);
   color: var(--ink);
   cursor: pointer;
@@ -1558,7 +1582,8 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: 13px;
+  line-height: 1.35;
 }
 
 .folder-toolbar {
@@ -2000,13 +2025,29 @@ button.sidebar-scope-btn[aria-current='true'] {
   color: var(--ink-faint);
 }
 
+/* Catalog folders — hover/active tinted like folder icon (accent). */
+button.tree-folder:not(.tree-scope):not(.tree-folder-unfiled):hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--ink);
+}
+
+button.tree-folder:not(.tree-scope):not(.tree-folder-unfiled).active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+button.tree-folder:not(.tree-scope):not(.tree-folder-unfiled).active .folder-ico {
+  color: var(--accent);
+  opacity: 1;
+}
+
 .tree-folder-unfiled,
 .tree-folder-unfiled .folder-ico {
   color: var(--danger);
 }
 
 .tree-folder-unfiled:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
   color: var(--danger);
 }
 

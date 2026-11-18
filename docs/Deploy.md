@@ -62,7 +62,7 @@ Rules:
 
 ```bash
 ./package.sh
-# → waxfolio_v0.2.1_g<sha>_<timestamp>.tar.gz
+# → waxfolio_v0.2.2_g<sha>_<timestamp>.tar.gz
 ```
 
 The archive includes `dist/`, `public/`, lockfile, `deploy.sh`, `ecosystem.config.cjs`, license, and `.env.example`. It excludes `node_modules`, `.env`, `data/`, and `src/`.
