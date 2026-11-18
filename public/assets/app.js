@@ -4,7 +4,7 @@
 export const PRODUCT_NAME = 'waxfolio'
 export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.1.0'
+export const APP_VERSION = '0.2.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
