@@ -3,8 +3,10 @@
 /** Product identity (About / copyright). Site display name is separate in settings.brand.title. */
 export const PRODUCT_NAME = 'waxfolio'
 export const PRODUCT_TAGLINE = 'a sealed reader'
+/** Default mark (folio + seal); superseded by settings brand logo when set. */
+export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.3.0'
+export const APP_VERSION = '0.3.1'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -1893,7 +1895,8 @@ export function applyBrand(settingsOrCfg, pageLabel) {
   const brand = settingsOrCfg?.brand || settingsOrCfg || {}
   const title =
     (brand.title || settingsOrCfg?.title || PRODUCT_NAME).trim() || PRODUCT_NAME
-  const logo = resolveLogoSrc(brand.logoUrl || settingsOrCfg?.logoUrl || '')
+  const customLogo = resolveLogoSrc(brand.logoUrl || settingsOrCfg?.logoUrl || '')
+  const logo = customLogo || href(PRODUCT_LOGO_PATH)
 
   const brandEl = document.querySelector('.brand')
   if (brandEl) {
@@ -1913,14 +1916,21 @@ export function applyBrand(settingsOrCfg, pageLabel) {
       brandEl.prepend(img)
     }
     if (text.textContent !== title) text.textContent = title
-    if (logo) {
-      if (img.getAttribute('src') !== logo) img.src = logo
-      img.hidden = false
-    } else {
-      img.removeAttribute('src')
-      img.hidden = true
-    }
+    if (img.getAttribute('src') !== logo) img.src = logo
+    img.hidden = false
   }
+
+  const favicon =
+    document.querySelector('link[rel="icon"]') ||
+    (() => {
+      const link = document.createElement('link')
+      link.rel = 'icon'
+      link.type = 'image/svg+xml'
+      document.head.appendChild(link)
+      return link
+    })()
+  const faviconHref = customLogo || href(PRODUCT_LOGO_PATH)
+  if (favicon.getAttribute('href') !== faviconHref) favicon.href = faviconHref
 
   const nextTitle = pageLabel ? `${pageLabel} · ${title}` : title
   if (document.title !== nextTitle) document.title = nextTitle

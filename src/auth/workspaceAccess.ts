@@ -108,8 +108,8 @@ export function getWorkspaceAccess(
     canWrite: false,
     canManageMembers: false,
     hasAdmin,
-    // Platform admins do not apply; they review become_admin in settings.
-    canApply: hasAdmin && !platformAdmin,
+    // Same join flow as other non-members; approval stays with workspace admins.
+    canApply: hasAdmin,
     canApplyAdmin: !hasAdmin && !platformAdmin,
   }
 }
