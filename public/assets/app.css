@@ -1290,6 +1290,17 @@ a {
   font: inherit;
 }
 
+.users-toolbar input[type='search'] {
+  flex: 2;
+  min-width: 180px;
+}
+
+.users-toolbar select {
+  flex: 0 0 auto;
+  min-width: 8.5em;
+  max-width: 12em;
+}
+
 .members-batch {
   display: flex;
   flex-wrap: wrap;
@@ -1347,8 +1358,9 @@ a {
   justify-content: flex-end;
 }
 
+/* Brand/reader forms stay ~520px via .settings-form; lists need the wider stage. */
 .settings-panel {
-  width: min(560px, 100%);
+  width: min(1100px, 100%);
 }
 
 @media (max-width: 720px) {
@@ -2609,6 +2621,36 @@ button.tree-folder:not(.tree-scope):not(.tree-folder-unfiled).active {
 .table td.mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+}
+
+/* Settings · users: use full panel width; keep dense columns on one line. */
+#userTable {
+  table-layout: auto;
+}
+
+#userTable th:nth-child(1),
+#userTable td:nth-child(1) {
+  min-width: 8em;
+  max-width: 18em;
+}
+
+#userTable th:nth-child(2),
+#userTable td:nth-child(2),
+#userTable th:nth-child(3),
+#userTable td:nth-child(3),
+#userTable th:nth-child(4),
+#userTable td:nth-child(4),
+#userTable th:nth-child(5),
+#userTable td:nth-child(5),
+#userTable th:nth-child(6),
+#userTable td:nth-child(6) {
+  white-space: nowrap;
+}
+
+#userTable td:nth-child(5),
+#userTable td:nth-child(6) {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
 }
 
 .logo-crop-body {

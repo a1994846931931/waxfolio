@@ -114,6 +114,19 @@
                   <p class="hint">
                     本地用户目录（登录或导入写入）。可先下载 Excel 模板填好再导入；导入只初始化姓名与手机号，不改系统角色。
                   </p>
+                  <div class="members-toolbar users-toolbar">
+                    <input
+                      type="search"
+                      id="userSearchInput"
+                      placeholder="搜索姓名 / 手机 / id"
+                      autocomplete="off"
+                    />
+                    <select id="userLoginFilter" aria-label="登录筛选">
+                      <option value="all">全部</option>
+                      <option value="logged_in">仅已登录</option>
+                      <option value="never">仅未登录</option>
+                    </select>
+                  </div>
                   <div class="table-wrap">
                     <table class="table" id="userTable">
                       <thead>
@@ -395,6 +408,8 @@
         userListMeta: document.getElementById('userListMeta'),
         userTableBody: document.getElementById('userTableBody'),
         userTableEmpty: document.getElementById('userTableEmpty'),
+        userSearchInput: document.getElementById('userSearchInput'),
+        userLoginFilter: document.getElementById('userLoginFilter'),
         userTemplateBtn: document.getElementById('userTemplateBtn'),
         userImportOpenBtn: document.getElementById('userImportOpenBtn'),
         userImportSheet: document.getElementById('userImportSheet'),
@@ -619,7 +634,8 @@
         if (!iso) return '—'
         const d = new Date(iso)
         if (Number.isNaN(d.getTime())) return iso
-        return d.toLocaleString('zh-CN', { hour12: false })
+        const pad = (n) => String(n).padStart(2, '0')
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
       }
 
       function setImportStatus(text, isError) {
@@ -769,12 +785,29 @@
         paintImportRowStatuses()
       }
 
-      async function loadUsers() {
-        cachedUsers = await listUsers()
-        els.userListMeta.textContent = `${cachedUsers.length} 人`
+      function filteredUsers() {
+        const q = (els.userSearchInput?.value || '').trim().toLowerCase()
+        const login = els.userLoginFilter?.value || 'all'
+        return cachedUsers.filter((u) => {
+          const loggedIn = Boolean(u.lastLoginAt)
+          if (login === 'logged_in' && !loggedIn) return false
+          if (login === 'never' && loggedIn) return false
+          if (!q) return true
+          const hay = `${u.displayName || ''} ${u.id || ''} ${u.phone || ''}`.toLowerCase()
+          return hay.includes(q)
+        })
+      }
+
+      function renderUserTable() {
+        const rows = filteredUsers()
+        const total = cachedUsers.length
+        els.userListMeta.textContent =
+          rows.length === total ? `${total} 人` : `显示 ${rows.length} / ${total} 人`
         els.userTableBody.replaceChildren()
-        els.userTableEmpty.hidden = cachedUsers.length > 0
-        for (const u of cachedUsers) {
+        els.userTableEmpty.hidden = rows.length > 0
+        els.userTableEmpty.textContent =
+          total === 0 ? '暂无用户' : '没有符合筛选条件的用户'
+        for (const u of rows) {
           const tr = document.createElement('tr')
           const cells = [
             u.displayName || u.id,
@@ -792,6 +825,11 @@
           })
           els.userTableBody.appendChild(tr)
         }
+      }
+
+      async function loadUsers() {
+        cachedUsers = await listUsers()
+        renderUserTable()
       }
 
       function showSection(section, { syncHash = true } = {}) {
@@ -1326,6 +1364,13 @@
           paintNotifyAdminRecipients()
         }
       })
+
+      let userSearchTimer = null
+      els.userSearchInput.addEventListener('input', () => {
+        clearTimeout(userSearchTimer)
+        userSearchTimer = setTimeout(renderUserTable, 120)
+      })
+      els.userLoginFilter.addEventListener('change', () => renderUserTable())
 
       els.userTemplateBtn.addEventListener('click', () => downloadTemplate('xlsx'))
       els.userImportOpenBtn.addEventListener('click', () => openUserImport())
