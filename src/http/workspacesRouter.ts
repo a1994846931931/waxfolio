@@ -198,8 +198,8 @@ workspacesRouter.patch('/:id', requireSystemAdmin, (req, res) => {
 })
 
 /**
- * Platform bootstrap / orphan recovery: appoint the first workspace admin by user id.
- * Only when the workspace has no admin yet — does not replace ongoing member management.
+ * Platform: appoint or add a workspace admin by user id (reader → admin upsert).
+ * Orphan recovery runs become_admin settlement only on the first admin.
  */
 workspacesRouter.post('/:id/appoint-admin', requireSystemAdmin, (req, res) => {
   const workspace = getWorkspace(req.params.id)
@@ -207,13 +207,7 @@ workspacesRouter.post('/:id/appoint-admin', requireSystemAdmin, (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
-  if (workspace.adminIds.length > 0) {
-    res.status(400).json({
-      error: 'has_admin',
-      message: '本区已有工作区管理员。日常成员管理请到「工作区管理」，系统管理员不代行。',
-    })
-    return
-  }
+  const wasOrphan = workspace.adminIds.length === 0
   const body = (req.body || {}) as { userId?: unknown }
   const userId = typeof body.userId === 'string' ? body.userId.trim() : ''
   if (!userId) {
@@ -226,11 +220,13 @@ workspacesRouter.post('/:id/appoint-admin', requireSystemAdmin, (req, res) => {
       userId,
       role: 'workspace_admin',
     })
-    const settled = settleBecomeAdminRequestsAfterAppoint({
-      workspaceId: workspace.id,
-      appointedUserId: userId,
-      resolvedBy: req.user?.id || 'system',
-    })
+    const settled = wasOrphan
+      ? settleBecomeAdminRequestsAfterAppoint({
+          workspaceId: workspace.id,
+          appointedUserId: userId,
+          resolvedBy: req.user?.id || 'system',
+        })
+      : { approved: 0, rejected: 0 }
     const next = getWorkspace(workspace.id)
     res.status(201).json({
       membership: memberPayload(workspace.id, userId, membership.role),
@@ -274,7 +270,9 @@ workspacesRouter.get('/:id/members', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
-  if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
+  if (!isSystemAdmin(req.user) && !denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) {
+    return
+  }
   const members = listWorkspaceMembers(workspace.id).map((m) =>
     memberPayload(m.workspaceId, m.userId, m.role),
   )

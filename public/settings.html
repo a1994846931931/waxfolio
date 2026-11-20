@@ -136,7 +136,7 @@
                 <div class="admin-card">
                   <h3>工作区</h3>
                   <p class="hint">
-                    平台职责：创建与重命名工作区；无主工作区可指定首任管理员或审批「成为工作区管理员」。已有管理员后，成员事务请到「工作区管理」。删除仅为归档（软删除）。
+                    平台职责：创建与重命名工作区；指定或追加工作区管理员；无主区可审批「成为工作区管理员」申请。读者与其它成员请到「工作区管理」。删除仅为归档（软删除）。
                   </p>
                   <div class="settings-form" id="workspaceCreateForm" style="margin-top: 12px" hidden>
                     <label class="settings-field">
@@ -268,6 +268,7 @@
         listJoinRequests,
         listUsers,
         listWorkspaces,
+        listWorkspaceMembers,
         loadCropper,
         loadImageFromFile,
         mountSystemMenu,
@@ -589,6 +590,103 @@
         }
       }
 
+      function isWorkspaceAdminRole(role) {
+        const r = String(role || '')
+          .trim()
+          .toLowerCase()
+        return r === 'workspace_admin' || r === 'admin' || r === 'ws_admin'
+      }
+
+      function bindAppointAdminButton(host, ws, { first = false } = {}) {
+        const appointRow = document.createElement('div')
+        appointRow.className = 'workspace-member-add'
+        const appointBtn = document.createElement('button')
+        appointBtn.type = 'button'
+        appointBtn.className = 'btn btn-primary'
+        appointBtn.textContent = first ? '指定管理员' : '添加管理员'
+        appointBtn.addEventListener('click', async () => {
+          const picked = await openUserPicker({
+            title: first ? `指定「${ws.name}」首任管理员` : `添加「${ws.name}」工作区管理员`,
+            confirmLabel: first ? '指定' : '添加',
+            multiple: false,
+            isSystemAdmin: true,
+            roleOptions: false,
+          })
+          if (!picked?.userIds?.length) return
+          const user = picked.users[0]
+          const userId = picked.userIds[0]
+          const shown = formatUserLabel(user || { id: userId }, { isSystemAdmin: true })
+          const verb = first ? '指定' : '添加'
+          if (!confirm(`将「${shown}」${verb}为「${ws.name}」的工作区管理员？`)) return
+          try {
+            await appointWorkspaceAdmin(ws.id, userId)
+            setSettingsStatus(`已${verb} ${shown} 为工作区管理员`)
+            await loadWorkspaces()
+            await mountWorkspaceSwitcher()
+          } catch (e) {
+            setSettingsStatus(String(e.message || e), true)
+          }
+        })
+        appointRow.appendChild(appointBtn)
+        host.appendChild(appointRow)
+      }
+
+      async function mountPlatformWorkspacePanel(li, ws, pending = []) {
+        const detail = document.createElement('div')
+        detail.className = 'workspace-member-panel'
+
+        if (!ws.hasAdmin) {
+          bindAppointAdminButton(detail, ws, { first: true })
+          if (pending.length) {
+            await renderAdminApplications(detail, ws.id, pending)
+          } else {
+            const tip = document.createElement('p')
+            tip.className = 'hint'
+            tip.textContent =
+              '尚无管理员。可搜选用户指定，或等待他人提交「成为工作区管理员」申请后再批准。'
+            detail.appendChild(tip)
+          }
+          li.appendChild(detail)
+          return
+        }
+
+        const tip = document.createElement('p')
+        tip.className = 'hint'
+        tip.textContent =
+          '平台可在此追加工作区管理员。读者与其它成员的添加、审批请到「工作区管理」。'
+        detail.appendChild(tip)
+
+        try {
+          const members = await listWorkspaceMembers(ws.id)
+          const admins = members.filter((m) => isWorkspaceAdminRole(m.role))
+          if (admins.length) {
+            const section = document.createElement('div')
+            section.className = 'workspace-member-roster'
+            const label = document.createElement('p')
+            label.className = 'workspace-member-title'
+            label.textContent = '工作区管理员'
+            section.appendChild(label)
+            for (const m of admins) {
+              const row = document.createElement('div')
+              row.className = 'workspace-member-row'
+              const name = document.createElement('span')
+              name.textContent = formatUserLabel(m, { isSystemAdmin: true })
+              row.appendChild(name)
+              section.appendChild(row)
+            }
+            detail.appendChild(section)
+          }
+        } catch (e) {
+          const err = document.createElement('p')
+          err.className = 'hint is-error'
+          err.textContent = `无法加载管理员名单：${e.message || e}`
+          detail.appendChild(err)
+        }
+
+        bindAppointAdminButton(detail, ws, { first: false })
+        li.appendChild(detail)
+      }
+
       async function loadWorkspaces() {
         const workspaces = await listWorkspaces()
         els.workspaceCreateForm.hidden = !authMeta.isSystemAdmin && authMeta.mode !== 'open'
@@ -654,49 +752,8 @@
             head.appendChild(renameBtn)
           }
 
-          // Orphan workspace: platform may appoint first admin or review applications.
-          if (!ws.hasAdmin && (authMeta.isSystemAdmin || authMeta.mode === 'open')) {
-            const detail = document.createElement('div')
-            detail.className = 'workspace-member-panel'
-            const appointRow = document.createElement('div')
-            appointRow.className = 'workspace-member-add'
-            const appointBtn = document.createElement('button')
-            appointBtn.type = 'button'
-            appointBtn.className = 'btn btn-primary'
-            appointBtn.textContent = '指定管理员'
-            appointBtn.addEventListener('click', async () => {
-              const picked = await openUserPicker({
-                title: `指定「${ws.name}」首任管理员`,
-                confirmLabel: '指定',
-                multiple: false,
-                isSystemAdmin: true,
-                roleOptions: false,
-              })
-              if (!picked?.userIds?.length) return
-              const user = picked.users[0]
-              const userId = picked.userIds[0]
-              const shown = formatUserLabel(user || { id: userId }, { isSystemAdmin: true })
-              if (!confirm(`将「${shown}」指定为「${ws.name}」的工作区管理员？`)) return
-              try {
-                await appointWorkspaceAdmin(ws.id, userId)
-                setSettingsStatus(`已指定 ${shown} 为工作区管理员`)
-                await loadWorkspaces()
-                await mountWorkspaceSwitcher()
-              } catch (e) {
-                setSettingsStatus(String(e.message || e), true)
-              }
-            })
-            appointRow.appendChild(appointBtn)
-            detail.appendChild(appointRow)
-            if (pending.length) {
-              await renderAdminApplications(detail, ws.id, pending)
-            } else {
-              const tip = document.createElement('p')
-              tip.className = 'hint'
-              tip.textContent = '尚无管理员。可搜选用户指定，或等待他人提交「成为工作区管理员」申请后再批准。'
-              detail.appendChild(tip)
-            }
-            li.appendChild(detail)
+          if (authMeta.isSystemAdmin || authMeta.mode === 'open') {
+            await mountPlatformWorkspacePanel(li, ws, pending)
           }
 
           els.workspaceList.appendChild(li)

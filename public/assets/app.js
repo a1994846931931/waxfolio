@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.3.1'
+export const APP_VERSION = '0.3.2'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -402,7 +402,7 @@ export async function patchWorkspace(id, patch) {
 }
 
 /**
- * System admin only: appoint the first workspace admin on an orphan workspace.
+ * System admin only: appoint or add a workspace admin (incl. first admin on orphan ws).
  * @param {string} workspaceId
  * @param {string} userId
  */
