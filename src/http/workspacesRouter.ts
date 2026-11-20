@@ -22,14 +22,44 @@ import {
   listWorkspaces,
   removeWorkspaceMember,
   sanitizeWorkspaceName,
+  scheduleWorkspaceAdminGrantedNotify,
   softDeleteWorkspace,
   updateWorkspace,
   upsertWorkspaceMember,
 } from '../storage/workspaceStore.js'
 import type { WorkspaceRole } from '../auth/types.js'
 import { getUser } from '../auth/userStore.js'
+import { getWecomMessagePublicStatus } from '../config.js'
+import { scheduleMemberAddedNotify } from '../notify/memberAdded.js'
 
 export const workspacesRouter = Router()
+
+function parseNotifyFlag(raw: unknown): boolean {
+  return raw === true || raw === 1 || raw === '1' || raw === 'true'
+}
+
+/** Optional WeCom notify after add-members UI; never blocks roster write. */
+function scheduleOptionalMemberNotify(input: {
+  notify: boolean
+  isNew: boolean
+  workspaceId: string
+  userId: string
+  role: WorkspaceRole
+}): void {
+  if (!input.notify || !input.isNew) return
+  if (input.role === 'workspace_admin') {
+    scheduleWorkspaceAdminGrantedNotify({
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+    })
+    return
+  }
+  scheduleMemberAddedNotify({
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    role: input.role,
+  })
+}
 
 function annotateWorkspace(
   ws: ReturnType<typeof listWorkspaces>[number],
@@ -287,7 +317,7 @@ workspacesRouter.post('/:id/members', (req, res) => {
   }
   if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
 
-  const body = (req.body || {}) as { userId?: unknown; role?: unknown }
+  const body = (req.body || {}) as { userId?: unknown; role?: unknown; notify?: unknown }
   const userId = typeof body.userId === 'string' ? body.userId.trim() : ''
   if (!userId) {
     res.status(400).json({ error: 'invalid_user_id' })
@@ -298,14 +328,31 @@ workspacesRouter.post('/:id/members', (req, res) => {
     res.status(400).json({ error: 'invalid_role' })
     return
   }
+  const notify = parseNotifyFlag(body.notify)
+  const isNew = !listWorkspaceMembers(workspace.id).some((m) => m.userId === userId)
 
   try {
-    const membership = upsertWorkspaceMember({
+    const membership = upsertWorkspaceMember(
+      {
+        workspaceId: workspace.id,
+        userId,
+        role,
+      },
+      { suppressAdminGrantedNotify: true },
+    )
+    scheduleOptionalMemberNotify({
+      notify,
+      isNew,
       workspaceId: workspace.id,
       userId,
-      role,
+      role: membership.role,
     })
-    res.status(201).json({ membership: memberPayload(workspace.id, userId, membership.role) })
+    res.status(201).json({
+      membership: memberPayload(workspace.id, userId, membership.role),
+      notifyRequested: notify,
+      notifyScheduled: Boolean(notify && isNew),
+      wecomMessage: getWecomMessagePublicStatus(),
+    })
   } catch (err) {
     const code = (err as { code?: string }).code
     if (code === 'INVALID_MEMBERSHIP' || code === 'WORKSPACE_NOT_FOUND') {
@@ -326,7 +373,7 @@ workspacesRouter.post('/:id/members/batch', (req, res) => {
   }
   if (!denyUnlessWorkspaceAccess(req, res, workspace.id, 'manage')) return
 
-  const body = (req.body || {}) as { userIds?: unknown; role?: unknown }
+  const body = (req.body || {}) as { userIds?: unknown; role?: unknown; notify?: unknown }
   if (!Array.isArray(body.userIds)) {
     res.status(400).json({ error: 'invalid_body', message: '请提交 userIds 数组。' })
     return
@@ -340,11 +387,13 @@ workspacesRouter.post('/:id/members/batch', (req, res) => {
     res.status(400).json({ error: 'invalid_role' })
     return
   }
+  const notify = parseNotifyFlag(body.notify)
 
   const before = new Set(listWorkspaceMembers(workspace.id).map((m) => m.userId))
   let added = 0
   let updated = 0
   let skipped = 0
+  let notifyScheduled = 0
   const errors: Array<{ userId?: string; error: string }> = []
   const memberships: ReturnType<typeof memberPayload>[] = []
   const seen = new Set<string>()
@@ -363,14 +412,28 @@ workspacesRouter.post('/:id/members/batch', (req, res) => {
     }
     seen.add(userId)
     try {
-      const membership = upsertWorkspaceMember({
-        workspaceId: workspace.id,
-        userId,
-        role,
-      })
-      if (before.has(userId)) updated += 1
-      else added += 1
+      const isNew = !before.has(userId)
+      const membership = upsertWorkspaceMember(
+        {
+          workspaceId: workspace.id,
+          userId,
+          role,
+        },
+        { suppressAdminGrantedNotify: true },
+      )
+      if (isNew) added += 1
+      else updated += 1
       memberships.push(memberPayload(workspace.id, userId, membership.role))
+      if (notify && isNew) {
+        scheduleOptionalMemberNotify({
+          notify: true,
+          isNew: true,
+          workspaceId: workspace.id,
+          userId,
+          role: membership.role,
+        })
+        notifyScheduled += 1
+      }
     } catch (err) {
       const code = (err as { code?: string }).code || 'create_failed'
       skipped += 1
@@ -378,9 +441,17 @@ workspacesRouter.post('/:id/members/batch', (req, res) => {
     }
   }
 
-  res.json({ added, updated, skipped, errors, memberships })
+  res.json({
+    added,
+    updated,
+    skipped,
+    errors,
+    memberships,
+    notifyRequested: notify,
+    notifyScheduled,
+    wecomMessage: getWecomMessagePublicStatus(),
+  })
 })
-
 const LAST_ADMIN_HINT =
   '不能卸任或移除最后一名工作区管理员。请先指定其他管理员；若无人接任，需由他人申请「成为工作区管理员」并由系统管理员审批。'
 
@@ -484,8 +555,9 @@ workspacesRouter.post('/:id/resign', requireAuth, (req, res) => {
   const keepAs = keepRaw === 'leave' || keepRaw === 'none' || keepRaw === 'exit' ? 'leave' : 'reader'
 
   try {
+    // Self-service: no WeCom ping to yourself.
     if (keepAs === 'leave') {
-      removeWorkspaceMember(workspace.id, user.id)
+      removeWorkspaceMember(workspace.id, user.id, { suppressAdminRevokedNotify: true })
       const next = getWorkspace(workspace.id)
       res.json({
         keepAs,
@@ -494,11 +566,14 @@ workspacesRouter.post('/:id/resign', requireAuth, (req, res) => {
       })
       return
     }
-    const membership = upsertWorkspaceMember({
-      workspaceId: workspace.id,
-      userId: user.id,
-      role: 'reader',
-    })
+    const membership = upsertWorkspaceMember(
+      {
+        workspaceId: workspace.id,
+        userId: user.id,
+        role: 'reader',
+      },
+      { suppressAdminRevokedNotify: true },
+    )
     const next = getWorkspace(workspace.id)
     res.json({
       keepAs,

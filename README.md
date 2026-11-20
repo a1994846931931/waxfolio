@@ -42,7 +42,7 @@ The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then
 | `npm run start:prod` | Run existing `dist/` (build on the host first) |
 | `./package.sh` | Build a release tarball (excludes `.env` / `data` / `node_modules`) |
 
-Production layout, reverse-proxy path prefix (`BASE_URL` vs `PUBLIC_PATH_PREFIX`), and optional PM2: `docs/Deploy.md`.
+Production layout, reverse-proxy path prefix (`BASE_URL` vs `PUBLIC_PATH_PREFIX`), optional PM2, and optional WeCom app messaging: `docs/Deploy.md`.
 
 ## License
 

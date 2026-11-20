@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { config } from '../config.js'
+import { config, getWecomMessagePublicStatus } from '../config.js'
 import {
   SESSION_COOKIE,
   buildClearSessionCookie,
@@ -140,6 +140,10 @@ authRouter.get('/status', (req, res) => {
     meAttention: attention,
     settingsAttention,
     adminAttention,
+    // Safe flags for workspace-admin add-member notify checkbox (no secrets).
+    ...(mode === 'open' || canManage || sysAdmin
+      ? { wecomMessage: getWecomMessagePublicStatus() }
+      : {}),
   })
 })
 

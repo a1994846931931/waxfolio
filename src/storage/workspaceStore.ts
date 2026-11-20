@@ -288,11 +288,80 @@ export function softDeleteWorkspace(id: string): WorkspaceRecord | undefined {
   return updateWorkspace(id, { archived: true })
 }
 
-export function upsertWorkspaceMember(input: {
+/** True when a membership write newly grants workspace_admin (not a no-op re-appoint). */
+export function isNewWorkspaceAdminGrant(wasAdmin: boolean, role: WorkspaceRole): boolean {
+  return !wasAdmin && role === 'workspace_admin'
+}
+
+/** True when an existing workspace_admin loses that role (demote or remove). */
+export function isWorkspaceAdminRevoke(wasAdmin: boolean, stillAdmin: boolean): boolean {
+  return wasAdmin && !stillAdmin
+}
+
+type AdminGrantedNotifier = (input: { workspaceId: string; userId: string }) => void
+type AdminRevokedNotifier = (input: {
   workspaceId: string
   userId: string
-  role: WorkspaceRole
-}): WorkspaceMember {
+  remainingRole: 'reader' | null
+}) => void
+
+const defaultAdminGrantedNotifier: AdminGrantedNotifier = (input) => {
+  void import('../notify/workspaceAdminGranted.js')
+    .then((m) => m.notifyWorkspaceAdminGranted(input))
+    .catch((err) => {
+      console.error('[wecom/message] notify schedule failed', err)
+    })
+}
+
+const defaultAdminRevokedNotifier: AdminRevokedNotifier = (input) => {
+  void import('../notify/workspaceAdminRevoked.js')
+    .then((m) => m.notifyWorkspaceAdminRevoked(input))
+    .catch((err) => {
+      console.error('[wecom/message] revoke notify schedule failed', err)
+    })
+}
+
+let adminGrantedNotifier: AdminGrantedNotifier = defaultAdminGrantedNotifier
+let adminRevokedNotifier: AdminRevokedNotifier = defaultAdminRevokedNotifier
+
+/** Test hook: replace or restore the fire-and-forget notifier. */
+export function setAdminGrantedNotifierForTests(fn: AdminGrantedNotifier | null): void {
+  adminGrantedNotifier = fn || defaultAdminGrantedNotifier
+}
+
+/** Test hook: replace or restore the admin-revoked fire-and-forget notifier. */
+export function setAdminRevokedNotifierForTests(fn: AdminRevokedNotifier | null): void {
+  adminRevokedNotifier = fn || defaultAdminRevokedNotifier
+}
+
+/** Invokes the current admin-granted notifier (upsert uses this after a new grant). */
+export function scheduleWorkspaceAdminGrantedNotify(input: {
+  workspaceId: string
+  userId: string
+}): void {
+  adminGrantedNotifier(input)
+}
+
+/** Invokes the current admin-revoked notifier. */
+export function scheduleWorkspaceAdminRevokedNotify(input: {
+  workspaceId: string
+  userId: string
+  remainingRole: 'reader' | null
+}): void {
+  adminRevokedNotifier(input)
+}
+
+export function upsertWorkspaceMember(
+  input: {
+    workspaceId: string
+    userId: string
+    role: WorkspaceRole
+  },
+  opts?: {
+    suppressAdminGrantedNotify?: boolean
+    suppressAdminRevokedNotify?: boolean
+  },
+): WorkspaceMember {
   const workspaceId = String(input.workspaceId || '').trim()
   const userId = String(input.userId || '').trim()
   if (!workspaceId || !userId) {
@@ -321,13 +390,32 @@ export function upsertWorkspaceMember(input: {
   }
   doc.workspaces[idx] = next
   writeDoc(doc)
+  if (
+    !opts?.suppressAdminGrantedNotify &&
+    isNewWorkspaceAdminGrant(wasAdmin, input.role)
+  ) {
+    scheduleWorkspaceAdminGrantedNotify({ workspaceId, userId })
+  }
+  if (
+    !opts?.suppressAdminRevokedNotify &&
+    isWorkspaceAdminRevoke(wasAdmin, input.role === 'workspace_admin')
+  ) {
+    scheduleWorkspaceAdminRevokedNotify({
+      workspaceId,
+      userId,
+      remainingRole: input.role === 'reader' ? 'reader' : null,
+    })
+  }
   return { workspaceId, userId, role: input.role }
 }
 
 export function removeWorkspaceMember(
   workspaceId: string,
   userId: string,
-  opts: { allowRemoveLastAdmin?: boolean } = {},
+  opts: {
+    allowRemoveLastAdmin?: boolean
+    suppressAdminRevokedNotify?: boolean
+  } = {},
 ): boolean {
   const wsId = String(workspaceId || '').trim()
   const uid = String(userId || '').trim()
@@ -349,6 +437,17 @@ export function removeWorkspaceMember(
   }
   doc.workspaces[idx] = next
   writeDoc(doc)
+  // Reader-only removals stay silent; admin loss notifies unless suppressed (e.g. self-resign).
+  if (
+    !opts.suppressAdminRevokedNotify &&
+    isWorkspaceAdminRevoke(wasAdmin, false)
+  ) {
+    scheduleWorkspaceAdminRevokedNotify({
+      workspaceId: wsId,
+      userId: uid,
+      remainingRole: null,
+    })
+  }
   return true
 }
 

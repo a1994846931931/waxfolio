@@ -66,6 +66,19 @@ const bridgeClientId = (process.env.WECOM_OAUTH_CLIENT_ID || '').trim()
 const bridgeSecret = (process.env.AUTH_BRIDGE_SECRET || '').trim()
 const bridgeConfigured = Boolean(bridgeBaseUrl && bridgeClientId && bridgeSecret)
 
+const wecomMessageEnabled = process.env.WECOM_MESSAGE_ENABLED === '1'
+const wecomMessageDryRun = process.env.WECOM_MESSAGE_DRY_RUN === '1'
+const wecomCorpId = (process.env.WECOM_CORP_ID || '').trim()
+const wecomAgentIdRaw = (process.env.WECOM_AGENT_ID || '').trim()
+const wecomAgentId = wecomAgentIdRaw ? Number(wecomAgentIdRaw) : 0
+const wecomAgentSecret = (process.env.WECOM_AGENT_SECRET || '').trim()
+const wecomHasCredentials = Boolean(
+  wecomCorpId && wecomAgentIdRaw && Number.isFinite(wecomAgentId) && wecomAgentId > 0 && wecomAgentSecret,
+)
+/** Enabled + (dry-run without secrets, or full credentials). */
+const wecomMessageReady =
+  wecomMessageEnabled && (wecomMessageDryRun || wecomHasCredentials)
+
 export const config = {
   appRoot,
   port: Number(process.env.PORT || '3080'),
@@ -107,6 +120,47 @@ export const config = {
     sessionsPath: path.join(dataDir, 'sessions.json'),
     defaultRole: (process.env.AUTH_DEFAULT_ROLE || 'user').trim() || 'user',
   },
+  /**
+   * Optional WeCom (企业微信) app messaging — off by default for open-source deploys.
+   * Login bridge (`WECOM_OAUTH_*`) is separate; messaging uses corp agent credentials.
+   */
+  wecomMessage: {
+    enabled: wecomMessageEnabled,
+    dryRun: wecomMessageDryRun,
+    ready: wecomMessageReady,
+    corpId: wecomCorpId,
+    agentId: wecomAgentId,
+    agentSecret: wecomAgentSecret,
+    templateWorkspaceAdmin: (process.env.WECOM_MSG_TEMPLATE_WORKSPACE_ADMIN || '').trim(),
+    templateWorkspaceAdminRevoked: (
+      process.env.WECOM_MSG_TEMPLATE_WORKSPACE_ADMIN_REVOKED || ''
+    ).trim(),
+    templateMemberAdded: (process.env.WECOM_MSG_TEMPLATE_MEMBER_ADDED || '').trim(),
+    templateWelcome: (process.env.WECOM_MSG_TEMPLATE_WELCOME || '').trim(),
+  },
+}
+
+/** Safe status for system-admin UI (no secrets). */
+export function getWecomMessagePublicStatus(): {
+  enabled: boolean
+  ready: boolean
+  dryRun: boolean
+} {
+  return {
+    enabled: config.wecomMessage.enabled,
+    ready: config.wecomMessage.ready,
+    dryRun: config.wecomMessage.dryRun,
+  }
+}
+
+/** Warn once at boot when messaging is requested but not ready. */
+export function warnWecomMessageConfig(): void {
+  if (!config.wecomMessage.enabled) return
+  if (config.wecomMessage.ready) return
+  console.warn(
+    '[wecom/message] WECOM_MESSAGE_ENABLED=1 but credentials incomplete ' +
+      '(need WECOM_CORP_ID, WECOM_AGENT_ID, WECOM_AGENT_SECRET) and DRY_RUN is off — sends will be skipped',
+  )
 }
 
 export function ensureDataDirs(): void {

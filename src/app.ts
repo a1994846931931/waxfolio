@@ -10,15 +10,18 @@ import {
   getWorkspaceAccess,
   isSystemAdmin,
 } from './auth/workspaceAccess.js'
-import { config } from './config.js'
+import { config, getWecomMessagePublicStatus } from './config.js'
+import { renderOpenBrowserPage } from './notify/openBrowserPage.js'
+import { isAllowedAppUrl } from './notify/publicUrl.js'
 import { authRouter } from './http/authRouter.js'
 import { filesRouter } from './http/filesRouter.js'
 import { foldersRouter } from './http/foldersRouter.js'
 import { settingsRouter } from './http/settingsRouter.js'
+import { systemRouter } from './http/systemRouter.js'
 import { usersRouter } from './http/usersRouter.js'
 import { workspacesRouter } from './http/workspacesRouter.js'
 import { findPendingJoinRequest } from './storage/membershipStore.js'
-import { getSettingsResponse } from './storage/settingsStore.js'
+import { getSettings, getSettingsResponse } from './storage/settingsStore.js'
 import { listWorkspaces } from './storage/workspaceStore.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -88,6 +91,9 @@ export function createApp() {
       isSystemAdmin: isSystemAdmin(req.user),
       canManageAnyWorkspace: canManageAnyWorkspace(req.user),
       workspaces,
+      ...(isSystemAdmin(req.user)
+        ? { wecomMessage: getWecomMessagePublicStatus() }
+        : {}),
     })
   })
 
@@ -95,10 +101,27 @@ export function createApp() {
     res.sendFile(path.join(publicDir, 'login.html'))
   })
 
+  /**
+   * WeCom card clicks land here (in-app webview). Prompts copy-to-browser;
+   * WeCom cannot open the system browser by default. Public: no session required.
+   */
+  base.get('/open-browser', (req, res) => {
+    const raw = typeof req.query.u === 'string' ? req.query.u.trim() : ''
+    if (!raw || !isAllowedAppUrl(raw)) {
+      res.status(400).type('html').send(
+        '<!DOCTYPE html><meta charset="utf-8"><title>无效链接</title><p>链接无效或不属于本站。</p>',
+      )
+      return
+    }
+    const appTitle = (getSettings().brand.title || '').trim() || 'waxfolio'
+    res.type('html').send(renderOpenBrowserPage({ targetUrl: raw, appTitle }))
+  })
+
   base.use(enforceLogin)
 
   base.use('/api/workspaces', workspacesRouter)
   base.use('/api/settings', settingsRouter)
+  base.use('/api/system', systemRouter)
   base.use('/api/users', usersRouter)
   base.use('/api/folders', foldersRouter)
   base.use('/api/files', filesRouter)

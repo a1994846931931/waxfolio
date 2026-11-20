@@ -38,6 +38,7 @@
               <button type="button" class="settings-nav-item" data-section="workspaces">
                 工作区
               </button>
+              <button type="button" class="settings-nav-item" data-section="notify">通知</button>
             </nav>
           </div>
         </aside>
@@ -156,6 +157,82 @@
                     </label>
                   </div>
                   <ul class="workspace-admin-list" id="workspaceList"></ul>
+                </div>
+              </div>
+
+              <div class="settings-section" data-section="notify" hidden>
+                <div class="admin-card">
+                  <h3>企微消息</h3>
+                  <p class="hint" id="notifyWecomHint">
+                    通过企微应用发送通知。真实授予工作区管理员时也会自动发送管理员通知。需开启
+                    WECOM_MESSAGE_ENABLED。
+                  </p>
+                </div>
+
+                <div class="admin-card" style="margin-top: 16px">
+                  <h3>欢迎通知</h3>
+                  <p class="hint">向所选用户发送欢迎文案，用于验证通路。</p>
+                  <div class="settings-form" style="margin-top: 12px">
+                    <div class="settings-field">
+                      <span>接收人</span>
+                      <div class="logo-row">
+                        <button type="button" class="btn btn-ghost" id="notifyPickBtn">
+                          选择用户
+                        </button>
+                        <button type="button" class="btn btn-primary" id="notifySendBtn" disabled>
+                          发送欢迎通知
+                        </button>
+                      </div>
+                      <p class="hint" id="notifyRecipientsSummary">尚未选择用户（单次最多 20 人）</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="admin-card" style="margin-top: 16px">
+                  <h3>管理员通知</h3>
+                  <p class="hint">
+                    按「已成为工作区管理员」模板试发（不改成员名单）。正式指定/添加管理员时会自动发同样内容。
+                  </p>
+                  <div class="settings-form" style="margin-top: 12px">
+                    <label class="settings-field">
+                      <span>工作区</span>
+                      <select id="notifyAdminWorkspace" aria-label="工作区">
+                        <option value="">加载中…</option>
+                      </select>
+                    </label>
+                    <div class="settings-field">
+                      <span>接收人</span>
+                      <div class="logo-row">
+                        <button type="button" class="btn btn-ghost" id="notifyAdminPickBtn">
+                          选择用户
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-primary"
+                          id="notifyAdminSendBtn"
+                          disabled
+                        >
+                          发送管理员通知
+                        </button>
+                      </div>
+                      <p class="hint" id="notifyAdminRecipientsSummary">
+                        尚未选择用户（单次最多 20 人）
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="table-wrap" id="notifyResultWrap" hidden style="margin-top: 16px">
+                  <table class="table" id="notifyResultTable">
+                    <thead>
+                      <tr>
+                        <th>用户</th>
+                        <th>结果</th>
+                        <th>说明</th>
+                      </tr>
+                    </thead>
+                    <tbody id="notifyResultBody"></tbody>
+                  </table>
                 </div>
               </div>
 
@@ -279,6 +356,9 @@
         patchWorkspace,
         rejectJoinRequest,
         resolveLogoSrc,
+        fetchWecomMessageStatus,
+        sendWecomAdminGranted,
+        sendWecomWelcome,
         setSettingsNavAttention,
       } from './assets/app.js'
 
@@ -287,6 +367,7 @@
         reader: '预览',
         users: '用户',
         workspaces: '工作区',
+        notify: '通知',
       }
 
       const ROLE_LABEL = { admin: '系统管理员', user: '用户' }
@@ -329,6 +410,16 @@
         userImportConfirmBtn: document.getElementById('userImportConfirmBtn'),
         userImportStatus: document.getElementById('userImportStatus'),
         importSteps: [...document.querySelectorAll('[data-import-step]')],
+        notifyWecomHint: document.getElementById('notifyWecomHint'),
+        notifyPickBtn: document.getElementById('notifyPickBtn'),
+        notifySendBtn: document.getElementById('notifySendBtn'),
+        notifyRecipientsSummary: document.getElementById('notifyRecipientsSummary'),
+        notifyAdminWorkspace: document.getElementById('notifyAdminWorkspace'),
+        notifyAdminPickBtn: document.getElementById('notifyAdminPickBtn'),
+        notifyAdminSendBtn: document.getElementById('notifyAdminSendBtn'),
+        notifyAdminRecipientsSummary: document.getElementById('notifyAdminRecipientsSummary'),
+        notifyResultWrap: document.getElementById('notifyResultWrap'),
+        notifyResultBody: document.getElementById('notifyResultBody'),
         navItems: [...document.querySelectorAll('.settings-nav-item[data-section]')],
         sections: [...document.querySelectorAll('.settings-section[data-section]')],
       }
@@ -356,10 +447,147 @@
       /** @type {import('cropperjs').default | null} */
       let logoCropper = null
       let logoObjectUrl = null
+      /** @type {{ enabled: boolean, ready: boolean, dryRun: boolean } | null} */
+      let wecomStatus = null
+      /** @type {object[]} */
+      let notifyRecipients = []
+      /** @type {object[]} */
+      let notifyAdminRecipients = []
+      /** @type {object[]} */
+      let notifyWorkspaces = []
 
       function setSettingsStatus(text, isError) {
         els.settingsStatus.textContent = text || ''
         els.settingsStatus.classList.toggle('is-error', !!isError)
+      }
+
+      function paintNotifyRecipients() {
+        const n = notifyRecipients.length
+        els.notifyRecipientsSummary.textContent = n
+          ? `已选 ${n} 人：${notifyRecipients
+              .map((u) => formatUserLabel(u, { isSystemAdmin: true }))
+              .join('、')}`
+          : '尚未选择用户（单次最多 20 人）'
+        els.notifySendBtn.disabled = !(wecomStatus?.ready && n > 0)
+      }
+
+      function paintNotifyAdminRecipients() {
+        const n = notifyAdminRecipients.length
+        els.notifyAdminRecipientsSummary.textContent = n
+          ? `已选 ${n} 人：${notifyAdminRecipients
+              .map((u) => formatUserLabel(u, { isSystemAdmin: true }))
+              .join('、')}`
+          : '尚未选择用户（单次最多 20 人）'
+        const wsOk = Boolean(els.notifyAdminWorkspace.value)
+        els.notifyAdminSendBtn.disabled = !(wecomStatus?.ready && n > 0 && wsOk)
+      }
+
+      function paintNotifyWorkspaces() {
+        const prev = els.notifyAdminWorkspace.value
+        els.notifyAdminWorkspace.replaceChildren()
+        if (!notifyWorkspaces.length) {
+          const opt = document.createElement('option')
+          opt.value = ''
+          opt.textContent = '暂无工作区'
+          els.notifyAdminWorkspace.appendChild(opt)
+          paintNotifyAdminRecipients()
+          return
+        }
+        for (const ws of notifyWorkspaces) {
+          const opt = document.createElement('option')
+          opt.value = ws.id
+          opt.textContent = ws.name || ws.id
+          els.notifyAdminWorkspace.appendChild(opt)
+        }
+        if (prev && notifyWorkspaces.some((w) => w.id === prev)) {
+          els.notifyAdminWorkspace.value = prev
+        }
+        paintNotifyAdminRecipients()
+      }
+
+      function paintNotifyWecomHint() {
+        if (!wecomStatus) {
+          els.notifyWecomHint.textContent = '正在读取企微消息配置…'
+          return
+        }
+        if (!wecomStatus.enabled) {
+          els.notifyWecomHint.textContent =
+            '企微消息未开启。请在部署环境设置 WECOM_MESSAGE_ENABLED=1，并配置 CORP_ID / AGENT_ID / AGENT_SECRET（或 DRY_RUN=1）。'
+          return
+        }
+        if (!wecomStatus.ready) {
+          els.notifyWecomHint.textContent =
+            '已开启但未就绪：缺少 WECOM_CORP_ID / WECOM_AGENT_ID / WECOM_AGENT_SECRET，且未开 DRY_RUN。'
+          return
+        }
+        els.notifyWecomHint.textContent = wecomStatus.dryRun
+          ? '当前为 DRY_RUN：不会真正调用企微，结果会写在服务端日志与下方列表。'
+          : '消息已就绪。可用下方试发验证；正式指定/添加工作区管理员时也会自动发送管理员通知。'
+      }
+
+      async function loadNotifyPanel() {
+        try {
+          wecomStatus = await fetchWecomMessageStatus()
+        } catch (e) {
+          wecomStatus = { enabled: false, ready: false, dryRun: false }
+          setSettingsStatus(String(e.message || e), true)
+        }
+        try {
+          const rows = await listWorkspaces()
+          notifyWorkspaces = (Array.isArray(rows) ? rows : []).filter((w) => !w.archivedAt)
+        } catch {
+          notifyWorkspaces = []
+        }
+        paintNotifyWecomHint()
+        paintNotifyWorkspaces()
+        paintNotifyRecipients()
+      }
+
+      function paintNotifyResults(payload, recipients) {
+        const results = Array.isArray(payload?.results) ? payload.results : []
+        els.notifyResultBody.replaceChildren()
+        if (!results.length) {
+          els.notifyResultWrap.hidden = true
+          return
+        }
+        els.notifyResultWrap.hidden = false
+        const byId = new Map((recipients || []).map((u) => [u.id, u]))
+        for (const row of results) {
+          const tr = document.createElement('tr')
+          const user = byId.get(row.userId) || { id: row.userId || row.touser }
+          const label = formatUserLabel(user, { isSystemAdmin: true })
+          let statusLabel = row.status
+          let detail = ''
+          if (row.status === 'sent') {
+            statusLabel = '已发送'
+            detail = row.result?.msgid ? `msgid ${row.result.msgid}` : row.content || ''
+          } else if (row.status === 'dry_run') {
+            statusLabel = 'dry-run'
+            detail = row.content || ''
+          } else if (row.status === 'failed') {
+            statusLabel = '失败'
+            detail = row.error || ''
+          } else if (row.status === 'skipped') {
+            statusLabel = '跳过'
+            detail = row.reason || ''
+          }
+          for (const text of [label, statusLabel, detail]) {
+            const td = document.createElement('td')
+            td.textContent = text
+            tr.appendChild(td)
+          }
+          els.notifyResultBody.appendChild(tr)
+        }
+      }
+
+      function summarizeNotifySend(data) {
+        const s = data.summary || {}
+        const parts = []
+        if (data.dryRun) parts.push('dry-run')
+        parts.push(`成功 ${s.sent || 0}`)
+        if (s.failed) parts.push(`失败 ${s.failed}`)
+        if (s.skipped) parts.push(`跳过 ${s.skipped}`)
+        return { text: parts.join(' · '), isError: Boolean(s.failed) }
       }
 
       /** Keep mid (侧栏工作区) + top (系统设置) badges in sync. */
@@ -570,7 +798,8 @@
         if (!SECTION_TITLES[section]) return
         activeSection = section
         els.panelTitle.textContent = SECTION_TITLES[section]
-        els.saveSettingsBtn.hidden = section === 'workspaces' || section === 'users'
+        els.saveSettingsBtn.hidden =
+          section === 'workspaces' || section === 'users' || section === 'notify'
         for (const item of els.navItems) {
           item.classList.toggle('is-active', item.dataset.section === section)
         }
@@ -587,6 +816,9 @@
         }
         if (section === 'users') {
           loadUsers().catch((e) => setSettingsStatus(String(e.message || e), true))
+        }
+        if (section === 'notify') {
+          loadNotifyPanel().catch((e) => setSettingsStatus(String(e.message || e), true))
         }
       }
 
@@ -1008,6 +1240,92 @@
           )
         }
       }
+
+      els.notifyPickBtn.addEventListener('click', async () => {
+        const picked = await openUserPicker({
+          title: '选择欢迎通知接收人',
+          confirmLabel: '选好了',
+          multiple: true,
+          isSystemAdmin: true,
+          roleOptions: false,
+        })
+        if (!picked?.users?.length) return
+        notifyRecipients = picked.users.slice(0, 20)
+        els.notifyResultWrap.hidden = true
+        els.notifyResultBody.replaceChildren()
+        paintNotifyRecipients()
+      })
+
+      els.notifySendBtn.addEventListener('click', async () => {
+        if (!notifyRecipients.length) return
+        if (!wecomStatus?.ready) {
+          setSettingsStatus('企微消息未就绪，无法发送', true)
+          return
+        }
+        const labels = notifyRecipients
+          .map((u) => formatUserLabel(u, { isSystemAdmin: true }))
+          .join('、')
+        if (!confirm(`向以下用户发送欢迎通知？\n${labels}`)) return
+        els.notifySendBtn.disabled = true
+        setSettingsStatus(wecomStatus.dryRun ? 'dry-run 模拟中…' : '发送中…')
+        try {
+          const data = await sendWecomWelcome(notifyRecipients.map((u) => u.id))
+          paintNotifyResults(data, notifyRecipients)
+          const sum = summarizeNotifySend(data)
+          setSettingsStatus(sum.text, sum.isError)
+        } catch (e) {
+          setSettingsStatus(String(e.message || e), true)
+        } finally {
+          paintNotifyRecipients()
+        }
+      })
+
+      els.notifyAdminWorkspace.addEventListener('change', () => paintNotifyAdminRecipients())
+
+      els.notifyAdminPickBtn.addEventListener('click', async () => {
+        const picked = await openUserPicker({
+          title: '选择管理员通知接收人',
+          confirmLabel: '选好了',
+          multiple: true,
+          isSystemAdmin: true,
+          roleOptions: false,
+        })
+        if (!picked?.users?.length) return
+        notifyAdminRecipients = picked.users.slice(0, 20)
+        els.notifyResultWrap.hidden = true
+        els.notifyResultBody.replaceChildren()
+        paintNotifyAdminRecipients()
+      })
+
+      els.notifyAdminSendBtn.addEventListener('click', async () => {
+        const workspaceId = els.notifyAdminWorkspace.value
+        if (!workspaceId || !notifyAdminRecipients.length) return
+        if (!wecomStatus?.ready) {
+          setSettingsStatus('企微消息未就绪，无法发送', true)
+          return
+        }
+        const ws = notifyWorkspaces.find((w) => w.id === workspaceId)
+        const wsName = ws?.name || workspaceId
+        const labels = notifyAdminRecipients
+          .map((u) => formatUserLabel(u, { isSystemAdmin: true }))
+          .join('、')
+        if (!confirm(`向以下用户发送「${wsName}」管理员通知？\n${labels}`)) return
+        els.notifyAdminSendBtn.disabled = true
+        setSettingsStatus(wecomStatus.dryRun ? 'dry-run 模拟中…' : '发送中…')
+        try {
+          const data = await sendWecomAdminGranted(
+            workspaceId,
+            notifyAdminRecipients.map((u) => u.id),
+          )
+          paintNotifyResults(data, notifyAdminRecipients)
+          const sum = summarizeNotifySend(data)
+          setSettingsStatus(sum.text, sum.isError)
+        } catch (e) {
+          setSettingsStatus(String(e.message || e), true)
+        } finally {
+          paintNotifyAdminRecipients()
+        }
+      })
 
       els.userTemplateBtn.addEventListener('click', () => downloadTemplate('xlsx'))
       els.userImportOpenBtn.addEventListener('click', () => openUserImport())

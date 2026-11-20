@@ -1086,6 +1086,9 @@
         } catch {
           members = []
         }
+        const wecomReady = Boolean(
+          (await fetchAuthStatus().catch(() => null))?.wecomMessage?.ready,
+        )
         const picked = await openUserPicker({
           title: '添加成员',
           confirmLabel: '加入本区',
@@ -1094,17 +1097,26 @@
           excludeIds: members.map((m) => m.userId),
           roleOptions: true,
           defaultRole: 'reader',
+          notifyOption: true,
+          notifyDefault: false,
+          notifyReady: wecomReady,
         })
         if (!picked?.userIds?.length) return
         try {
           const result = await addWorkspaceMembersBatch(workspaceId, {
             userIds: picked.userIds,
             role: picked.role || 'reader',
+            notify: Boolean(picked.notify),
           })
+          const notifyHint = picked.notify
+            ? result.notifyScheduled
+              ? `，已安排通知 ${result.notifyScheduled} 人`
+              : '，未安排通知（仅新成员可通知）'
+            : ''
           setMembersStatus(
             `已添加 ${result.added || 0} 人${
               result.updated ? `，更新 ${result.updated}` : ''
-            }${result.skipped ? `，跳过 ${result.skipped}` : ''}`,
+            }${result.skipped ? `，跳过 ${result.skipped}` : ''}${notifyHint}`,
           )
           await refresh()
         } catch (e) {

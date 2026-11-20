@@ -62,7 +62,7 @@ Rules:
 
 ```bash
 ./package.sh
-# → waxfolio_v0.4.0_g<sha>_<timestamp>.tar.gz
+# → waxfolio_v0.5.0_g<sha>_<timestamp>.tar.gz
 ```
 
 The archive includes `dist/`, `public/`, lockfile, `deploy.sh`, `ecosystem.config.cjs`, license, and `.env.example`. It excludes `node_modules`, `.env`, `data/`, and `src/`.
@@ -113,6 +113,55 @@ PORT=3080
 ```
 
 Preserve-prefix also works (`proxy_pass http://127.0.0.1:PORT;` with no URI path): the app dual-mounts under `PUBLIC_PATH_PREFIX`. Prefer strip + env prefix so nginx configs stay consistent across services.
+
+## WeCom app messaging (optional)
+
+Off by default. Separate from the OAuth login bridge (`WECOM_OAUTH_*`).
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `WECOM_MESSAGE_ENABLED` | `0` | Master switch (`1` to enable) |
+| `WECOM_CORP_ID` | empty | Corp ID |
+| `WECOM_AGENT_ID` | empty | Custom app AgentId |
+| `WECOM_AGENT_SECRET` | empty | Custom app Secret |
+| `WECOM_MESSAGE_DRY_RUN` | `0` | `1` = log only (secrets optional) |
+| `WECOM_MSG_TEMPLATE_WORKSPACE_ADMIN` | empty | Optional admin-grant body override |
+| `WECOM_MSG_TEMPLATE_WORKSPACE_ADMIN_REVOKED` | empty | Optional admin-revoked body override |
+| `WECOM_MSG_TEMPLATE_MEMBER_ADDED` | empty | Optional member-added body override |
+| `WECOM_MSG_TEMPLATE_WELCOME` | empty | Optional welcome body override |
+
+When enabled, waxfolio can send template cards via the WeCom app: (1) after a user is **newly** granted workspace admin outside the add-members dialog; (2) when a workspace admin is **demoted or removed** (not self-resign; reader-only removals stay silent); (3) when a workspace admin adds members with `notify: true`; (4) system-admin probes from Settings → 通知. `touser` = local user id / SSO userid. Membership writes never fail because of messaging errors.
+
+**Dry-run (no WeCom account needed):**
+
+```bash
+WECOM_MESSAGE_ENABLED=1
+WECOM_MESSAGE_DRY_RUN=1
+```
+
+Then appoint an admin; server logs show `[wecom/message] dry-run` with `touser` and body.
+
+**UI probe:** System settings → 通知 → 欢迎通知 / 管理员通知（选工作区 + 用户）。
+
+**API probe (system admin session cookie required):**
+
+```bash
+curl -sS -X POST "$BASE_URL$PUBLIC_PATH_PREFIX/api/system/wecom/welcome" \
+  -H 'Content-Type: application/json' \
+  -H "Cookie: …" \
+  -d '{"userIds":["your-userid"]}'
+
+curl -sS -X POST "$BASE_URL$PUBLIC_PATH_PREFIX/api/system/wecom/admin-granted" \
+  -H 'Content-Type: application/json' \
+  -H "Cookie: …" \
+  -d '{"workspaceId":"default","userIds":["your-userid"]}'
+```
+
+Also: `POST /api/system/wecom/test-message` with optional `{ "userId", "workspaceId" }`.
+
+App must allow「发送应用消息」; recipients must be in the app’s visible range. Sender display name/icon come from the WeCom admin console, not from waxfolio env.
+
+Cards use `template_card` and point buttons at `/open-browser?u=…` (same-origin only). That page tells users to copy the link into a system browser. Set `BASE_URL` to a phone-reachable origin so icons and the bridge page load.
 
 ## Security notes
 

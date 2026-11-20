@@ -37,6 +37,7 @@ function isPublicPath(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
   if (p === '/health') return true
   if (p === '/login' || p === '/login.html') return true
+  if (p === '/open-browser') return true
   if (p.startsWith('/api/auth')) return true
   if (p === '/api/config') return true
   if (p === '/api/settings/logo' || p.startsWith('/api/settings/logo')) return true

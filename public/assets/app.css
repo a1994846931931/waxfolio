@@ -510,6 +510,62 @@ a {
   font: inherit;
 }
 
+.user-picker-notify {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-sidebar);
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.user-picker-notify:hover:not(.is-disabled) {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-sidebar));
+}
+
+.user-picker-notify.is-on {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+}
+
+.user-picker-notify.is-disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.user-picker-notify-input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0.15rem 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.user-picker-notify-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.user-picker-notify-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.user-picker-notify-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
 .user-picker-list {
   display: grid;
   gap: 4px;

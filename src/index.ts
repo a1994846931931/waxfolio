@@ -1,5 +1,5 @@
 import { resolveAuthMode } from './auth/authService.js'
-import { config, ensureDataDirs } from './config.js'
+import { config, ensureDataDirs, warnWecomMessageConfig } from './config.js'
 import { createApp } from './app.js'
 import { migrateUserRolesOnly } from './storage/membershipStore.js'
 import {
@@ -19,6 +19,7 @@ if (mode === 'sso' && !config.auth.sessionSecret) {
 if (mode === 'sso' && !config.auth.bridgeConfigured) {
   console.warn('[sfb] AUTH_MODE=sso but bridge env is incomplete')
 }
+warnWecomMessageConfig()
 
 const app = createApp()
 const prefix = config.publicPathPrefix

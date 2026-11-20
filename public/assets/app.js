@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.4.0'
+export const APP_VERSION = '0.5.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -59,6 +59,53 @@ export function usersApiUrl(suffix = '') {
   const p = publicPrefix()
   const s = suffix.startsWith('/') ? suffix : `/${suffix}`
   return `${p}/api/users${s === '/' ? '' : s}`
+}
+
+export function systemApiUrl(suffix = '') {
+  const p = publicPrefix()
+  const s = suffix.startsWith('/') ? suffix : `/${suffix}`
+  return `${p}/api/system${s === '/' ? '' : s}`
+}
+
+/** @returns {Promise<{ enabled: boolean, ready: boolean, dryRun: boolean }>} */
+export async function fetchWecomMessageStatus() {
+  const res = await fetch(systemApiUrl('/wecom/status'), { credentials: 'same-origin' })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'wecom_status_failed')
+  return data.wecomMessage || { enabled: false, ready: false, dryRun: false }
+}
+
+/**
+ * System-admin welcome notification (WeCom pathway probe).
+ * @param {string[]} userIds
+ */
+export async function sendWecomWelcome(userIds) {
+  const res = await fetch(systemApiUrl('/wecom/welcome'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userIds }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'welcome_failed')
+  return data
+}
+
+/**
+ * System-admin: send workspace-admin-granted template (does not change membership).
+ * @param {string} workspaceId
+ * @param {string[]} userIds
+ */
+export async function sendWecomAdminGranted(workspaceId, userIds) {
+  const res = await fetch(systemApiUrl('/wecom/admin-granted'), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workspaceId, userIds }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.message || data.error || 'admin_granted_failed')
+  return data
 }
 
 /** @returns {Promise<object[]>} */
@@ -444,28 +491,28 @@ export async function listWorkspaceMembers(workspaceId) {
   return data.members || []
 }
 
-export async function addWorkspaceMember(workspaceId, { userId, role = 'reader' }) {
+export async function addWorkspaceMember(workspaceId, { userId, role = 'reader', notify = false }) {
   const res = await fetch(workspacesApiUrl(`/${workspaceId}/members`), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, role }),
+    body: JSON.stringify({ userId, role, notify: Boolean(notify) }),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'member_add_failed')
-  return data.membership
+  return data
 }
 
 /**
  * @param {string} workspaceId
- * @param {{ userIds: string[], role?: string }} input
+ * @param {{ userIds: string[], role?: string, notify?: boolean }} input
  */
-export async function addWorkspaceMembersBatch(workspaceId, { userIds, role = 'reader' }) {
+export async function addWorkspaceMembersBatch(workspaceId, { userIds, role = 'reader', notify = false }) {
   const res = await fetch(workspacesApiUrl(`/${workspaceId}/members/batch`), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userIds, role }),
+    body: JSON.stringify({ userIds, role, notify: Boolean(notify) }),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.message || data.error || 'member_batch_failed')
@@ -517,8 +564,11 @@ export function formatUserLabel(user, opts = {}) {
  *   excludeIds?: string[] | Set<string>,
  *   roleOptions?: boolean,
  *   defaultRole?: string,
+ *   notifyOption?: boolean,
+ *   notifyDefault?: boolean,
+ *   notifyReady?: boolean,
  * }} [opts]
- * @returns {Promise<null | { userIds: string[], users: object[], role?: string }>}
+ * @returns {Promise<null | { userIds: string[], users: object[], role?: string, notify?: boolean }>}
  */
 export function openUserPicker(opts = {}) {
   const multiple = opts.multiple !== false
@@ -527,6 +577,8 @@ export function openUserPicker(opts = {}) {
     [...(opts.excludeIds || [])].map((id) => String(id)).filter(Boolean),
   )
   const showRole = Boolean(opts.roleOptions)
+  const showNotify = Boolean(opts.notifyOption)
+  const notifyReady = opts.notifyReady !== false
   const title = opts.title || (multiple ? '选择用户' : '选择用户')
   const confirmLabel = opts.confirmLabel || '确认'
 
@@ -559,6 +611,25 @@ export function openUserPicker(opts = {}) {
           </div>
           <p class="hint user-picker-summary"></p>
           <div class="user-picker-list" role="listbox" aria-multiselectable="${multiple}"></div>
+          ${
+            showNotify
+              ? `<label class="user-picker-notify${
+                  notifyReady ? '' : ' is-disabled'
+                }"${notifyReady ? '' : ' aria-disabled="true"'}>
+                  <input type="checkbox" class="user-picker-notify-input"${
+                    opts.notifyDefault ? ' checked' : ''
+                  }${notifyReady ? '' : ' disabled'} />
+                  <span class="user-picker-notify-copy">
+                    <span class="user-picker-notify-title">通过企微通知对方</span>
+                    <span class="user-picker-notify-desc">${
+                      notifyReady
+                        ? '勾选后，新加入成员会收到企微卡片'
+                        : '企微消息未开启，无法发送通知'
+                    }</span>
+                  </span>
+                </label>`
+              : ''
+          }
           <div class="user-picker-actions">
             <button type="button" class="btn btn-ghost" data-picker-close>取消</button>
             <button type="button" class="btn btn-primary" data-picker-confirm disabled>${confirmLabel}</button>
@@ -574,7 +645,18 @@ export function openUserPicker(opts = {}) {
     const statusEl = dialog.querySelector('[data-picker-status]')
     const confirmBtn = dialog.querySelector('[data-picker-confirm]')
     const roleSelect = dialog.querySelector('.user-picker-role')
+    const notifyLabel = dialog.querySelector('.user-picker-notify')
+    const notifyInput = dialog.querySelector('.user-picker-notify-input')
     if (roleSelect && opts.defaultRole) roleSelect.value = opts.defaultRole
+
+    function syncNotifyVisual() {
+      if (!notifyLabel || !notifyInput) return
+      notifyLabel.classList.toggle('is-on', Boolean(notifyInput.checked) && !notifyInput.disabled)
+    }
+    if (notifyInput) {
+      notifyInput.addEventListener('change', syncNotifyVisual)
+      syncNotifyVisual()
+    }
 
     /** @type {Map<string, object>} */
     const selected = new Map()
@@ -678,6 +760,7 @@ export function openUserPicker(opts = {}) {
       const users = [...selected.values()]
       const payload = { userIds: users.map((u) => u.id), users }
       if (showRole) payload.role = roleSelect?.value || 'reader'
+      if (showNotify) payload.notify = Boolean(notifyInput?.checked)
       finish(payload)
     })
 
