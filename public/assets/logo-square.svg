@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- waxfolio mark (production), full-bleed square. WeChat Work / app stores apply the round mask. Geometry = favicon.svg × 16. -->
+  <rect width="512" height="512" fill="#2E7D6F"/>
+  <rect x="136" y="88" width="200" height="288" rx="28.8" fill="#F4EFE3"/>
+  <path fill="#E4DCCE" d="M136 116.8c0-16 12.8-28.8 28.8-28.8H176v288h-11.2c-16 0-28.8-12.8-28.8-28.8V116.8Z"/>
+  <circle cx="339.2" cy="355.2" r="97.6" fill="#9A3B4A"/>
+</svg>

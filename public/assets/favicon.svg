@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-  <!-- Folio sheet + wax seal  reads at 16px tab size -->
-  <path
-    fill="#2e7d6f"
-    d="M9 5.5A2.5 2.5 0 0 1 11.5 3h9A2.5 2.5 0 0 1 23 5.5V23a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 9 23V5.5Z"
-  />
-  <circle cx="22.5" cy="22.5" r="7" fill="#245f54" />
+  <!-- waxfolio mark (production): teal field, cream folio, wax seal. 16px tab / 22px topbar. -->
+  <rect width="32" height="32" rx="7" fill="#2E7D6F"/>
+  <rect x="8.5" y="5.5" width="12.5" height="18" rx="1.8" fill="#F4EFE3"/>
+  <path fill="#E4DCCE" d="M8.5 7.3c0-1 .8-1.8 1.8-1.8H11v18h-.7c-1 0-1.8-.8-1.8-1.8V7.3Z"/>
+  <circle cx="21.2" cy="22.2" r="6.1" fill="#9A3B4A"/>
 </svg>

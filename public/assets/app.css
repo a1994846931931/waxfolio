@@ -957,7 +957,7 @@ a {
 }
 
 .about-body {
-  padding: 20px 16px 16px;
+  padding: 22px 16px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -969,18 +969,18 @@ a {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  margin: 0 0 18px;
-  padding-bottom: 18px;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
   width: 100%;
 }
 
 .about-site-logo {
-  width: 48px;
-  height: 48px;
+  width: 80px;
+  height: 80px;
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: 16px;
 }
 
 .about-site-logo[hidden] {
@@ -989,25 +989,66 @@ a {
 
 .about-site-name {
   margin: 0;
-  font-size: 17px;
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--ink);
 }
 
 .about-product {
-  margin: 0 0 16px;
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.about-product-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 9px;
+  margin: 0 0 10px;
+}
+
+/* Site face present: product / OSS becomes a short secondary strip. */
+.about-product.is-secondary {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0 0 6px;
+  max-width: 100%;
+}
+
+.about-product.is-secondary .about-product-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  margin: 0;
+  opacity: 0.72;
 }
 
 .about-product.is-secondary .about-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0;
+  color: var(--ink-faint);
 }
 
-.about-product.is-secondary .about-tagline,
+.about-product.is-secondary .about-tagline {
+  display: none;
+}
+
 .about-product.is-secondary .about-meta {
   font-size: 11px;
+  margin: 0;
+  color: var(--ink-faint);
+}
+
+.about-product.is-secondary .about-meta::before {
+  content: '·';
+  margin-right: 0.35em;
 }
 
 .about-title {
@@ -1032,21 +1073,20 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-.about-copy {
+.about-legal {
   margin: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  padding-top: 0;
+  border-top: 0;
   width: 100%;
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 1.35;
   color: var(--ink-faint);
-  line-height: 1.4;
 }
 
-.about-license {
-  margin: 4px 0 0;
-  width: 100%;
-  font-size: 11px;
-  color: var(--ink-faint);
+.about-body:has(.about-product.is-secondary) .about-legal {
+  margin-top: 2px;
+  font-size: 10px;
+  opacity: 0.85;
 }
 
 .body {

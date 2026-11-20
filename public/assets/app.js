@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.3.2'
+export const APP_VERSION = '0.4.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -2008,12 +2008,12 @@ export function mountSystemMenu(opts = {}) {
             <p class="about-site-name" id="aboutSiteName"></p>
           </div>
           <div class="about-product" id="aboutProduct">
+            <img class="about-product-logo" id="aboutProductLogo" alt="" />
             <p class="about-title">${PRODUCT_NAME}</p>
             <p class="about-tagline">${PRODUCT_TAGLINE}</p>
             <p class="about-meta">${APP_VERSION}</p>
           </div>
-          <p class="about-copy">© 2026 ${PRODUCT_NAME} contributors</p>
-          <p class="about-license">MIT License</p>
+          <p class="about-legal">© 2026 ${PRODUCT_NAME} contributors · MIT License</p>
         </div>
       </form>`
     document.body.appendChild(aboutSheet)
@@ -2021,26 +2021,35 @@ export function mountSystemMenu(opts = {}) {
 
   host.querySelector('[data-action="about"]').addEventListener('click', () => {
     closeMenu()
+    const productLogoHref = href(PRODUCT_LOGO_PATH)
     const siteName =
       document.querySelector('.brand-text')?.textContent?.trim() || ''
     const siteLogo = document.querySelector('.brand-logo')
-    const logoSrc =
+    const topbarSrc =
       siteLogo && !siteLogo.hidden && siteLogo.getAttribute('src')
         ? siteLogo.getAttribute('src')
         : ''
+    // Site face only — never reuse the product mark as the site logo.
+    const customLogoSrc =
+      topbarSrc && topbarSrc !== productLogoHref ? topbarSrc : ''
     const siteBlock = aboutSheet.querySelector('#aboutSite')
     const siteNameEl = aboutSheet.querySelector('#aboutSiteName')
     const siteLogoEl = aboutSheet.querySelector('#aboutSiteLogo')
     const productBlock = aboutSheet.querySelector('#aboutProduct')
+    const productLogoEl = aboutSheet.querySelector('#aboutProductLogo')
     const showSite =
-      Boolean(logoSrc) ||
+      Boolean(customLogoSrc) ||
       (Boolean(siteName) && siteName.toLowerCase() !== PRODUCT_NAME)
+
+    if (productLogoEl && productLogoEl.getAttribute('src') !== productLogoHref) {
+      productLogoEl.src = productLogoHref
+    }
 
     if (siteBlock && siteNameEl && siteLogoEl) {
       siteBlock.hidden = !showSite
       siteNameEl.textContent = showSite ? siteName || PRODUCT_NAME : ''
-      if (logoSrc) {
-        siteLogoEl.src = logoSrc
+      if (customLogoSrc) {
+        siteLogoEl.src = customLogoSrc
         siteLogoEl.hidden = false
       } else {
         siteLogoEl.removeAttribute('src')
