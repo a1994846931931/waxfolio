@@ -50,6 +50,8 @@
 
 **产品标志**（生产资源）：`public/assets/favicon.svg`——青绿圆角方底 + 米色册页 + 柔红蜡封圆；标签页与顶栏 22px 默认用此文件。企微/应用商店用满幅方块 `public/assets/logo-square.svg`（及 `logo-square-640.png`），由平台裁圆角。系统设置可上传方形图覆盖。未上传时 `applyBrand` 使用内置标志，并同步 `<link rel="icon">`；自定义 logo 会顶替顶栏与标签页图标。**「关于」产品区始终展示内置产品标**（与站点自定义图分区：有自定义时站点区在上、产品区次要样式）。
 
+**吉祥物**（源稿，未接入 UI）：仓鸮站在蜡封册上，色系与产品标一致。默认 3/4 姿态 [`docs/brand/owl.jpg`](./brand/owl.jpg)；正/3/4/侧转面 [`docs/brand/owl-turnaround.jpg`](./brand/owl-turnaround.jpg)。说明见 [`docs/brand/README.md`](./brand/README.md)。不进入标签页与企微小图标。
+
 侧栏留给文件树，中间尽量给 PDF。预览用 PDF.js 渲染（不是浏览器自带阅读器），水印叠在预览区上方。空态可以俏皮一点（「知识荒漠区」），其他文案直说。权限门闸用「标题 + 说明」两级，待审申请用横幅突出。动效短、轻；用户开了减少动态效果就关掉。
 
 颜色和尺寸以 `public/assets/app.css` 里的 CSS 变量为准，改视觉先改变量。
