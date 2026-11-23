@@ -41,6 +41,12 @@
 .bi-file-earmark-pdf-fill::before {
   content: '\f63d';
 }
+.bi-file-earmark-word-fill::before {
+  content: '\f38c';
+}
+.bi-file-earmark-excel-fill::before {
+  content: '\f367';
+}
 .bi-plus-lg::before {
   content: '\f64d';
 }

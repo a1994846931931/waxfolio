@@ -109,12 +109,17 @@
               </div>
 
               <div class="admin-card" id="uploadCard">
-                <h3>上传 PDF</h3>
+                <h3>上传文件</h3>
                 <div class="upload-row">
-                  <input id="file" type="file" accept="application/pdf,.pdf" multiple />
+                  <input
+                    id="file"
+                    type="file"
+                    accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    multiple
+                  />
                   <button type="button" class="btn btn-primary" id="uploadBtn">上传并加密保存</button>
                 </div>
-                <p class="hint" id="uploadHint">可一次选择多个 PDF，最多 20 个。将保存到「未分类」。</p>
+                <p class="hint" id="uploadHint">可一次选择多个 PDF / DOCX / XLSX（不含旧版 .doc / .xls），最多 20 个。将保存到「未分类」。</p>
                 <div class="status" id="status"></div>
               </div>
 
@@ -172,8 +177,9 @@
     <script type="module">
       import {
         DESERT_SVG,
-        FILE_ICO,
+        fileTypeIcon,
         FOLDER_ICO,
+        uploadErrorMessage,
         PLUS_ICO,
         REFRESH_ICO,
         treeTwistMarkup,
@@ -1458,12 +1464,14 @@
         }
 
         els.filesCardTitle.textContent = '已存文件'
+        const uploadBase =
+          '可一次选择多个 PDF / DOCX / XLSX（不含旧版 .doc / .xls），最多 20 个'
         if (selected === 'all') {
-          els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
+          els.uploadHint.textContent = `${uploadBase}。将保存到「未分类」。`
         } else if (selected === 'unfiled') {
-          els.uploadHint.textContent = '可一次选择多个 PDF，最多 20 个。将保存到「未分类」。'
+          els.uploadHint.textContent = `${uploadBase}。将保存到「未分类」。`
         } else if (folder) {
-          els.uploadHint.textContent = `可一次选择多个 PDF，最多 20 个。将保存到「${pathMap.get(folder.id) || folder.name}」。`
+          els.uploadHint.textContent = `${uploadBase}。将保存到「${pathMap.get(folder.id) || folder.name}」。`
           if (els.folderCardHint) {
             const stats = folderSubtreeStats(folder.id)
             const bits = []
@@ -1556,7 +1564,7 @@
         ]
           .filter(Boolean)
           .join(' ')
-        btn.innerHTML = `${FILE_ICO}<span class="file-name"></span>`
+        btn.innerHTML = `${fileTypeIcon(f)}<span class="file-name"></span>`
         btn.querySelector('.file-name').textContent = f.originalName
         const baseTitle = f.visible === false ? '已隐藏' : f.originalName
         btn.title = treeFileMoveEnabled()
@@ -2172,16 +2180,27 @@
       els.uploadBtn.addEventListener('click', async () => {
         const picked = els.file.files
         if (!picked || picked.length === 0) {
-          setStatus('请先选择 PDF', true)
+          setStatus('请先选择文件（PDF / DOCX / XLSX）', true)
           return
         }
         els.uploadBtn.disabled = true
         setStatus(`上传中…（${picked.length} 个）`)
         try {
           const folder = selectedFolder()
-          const saved = await uploadPdfs(picked, { folderId: folder?.id || null })
+          const { files: saved, errors } = await uploadPdfs(picked, {
+            folderId: folder?.id || null,
+          })
           els.file.value = ''
-          setStatus(`已保存 ${saved.length} 个文件`)
+          if (errors.length) {
+            const sample = errors
+              .slice(0, 3)
+              .map((e) => `${e.name}：${uploadErrorMessage(e.error)}`)
+              .join('；')
+            const more = errors.length > 3 ? ` 等 ${errors.length} 个未通过` : ''
+            setStatus(`已保存 ${saved.length} 个；部分失败 — ${sample}${more}`, true)
+          } else {
+            setStatus(`已保存 ${saved.length} 个文件`)
+          }
           await refresh()
         } catch (e) {
           setStatus(String(e.message || e), true)

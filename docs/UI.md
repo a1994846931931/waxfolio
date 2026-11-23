@@ -52,6 +52,6 @@
 
 **吉祥物**（源稿，未接入 UI）：仓鸮站在蜡封册上，色系与产品标一致。默认 3/4 姿态 [`docs/brand/owl.jpg`](./brand/owl.jpg)；正/3/4/侧转面 [`docs/brand/owl-turnaround.jpg`](./brand/owl-turnaround.jpg)。说明见 [`docs/brand/README.md`](./brand/README.md)。不进入标签页与企微小图标。
 
-侧栏留给文件树，中间尽量给 PDF。预览用 PDF.js 渲染（不是浏览器自带阅读器），水印叠在预览区上方。空态可以俏皮一点（「知识荒漠区」），其他文案直说。权限门闸用「标题 + 说明」两级，待审申请用横幅突出。动效短、轻；用户开了减少动态效果就关掉。
+侧栏留给文件树，中间尽量给预览区。上传接受 **PDF / DOCX / XLSX**；旧版 **.doc / .xls** 一律拒绝（提示另存为新格式）。PDF 用 PDF.js 画到 canvas 后烙水印；DOCX（`docx-preview`）与 XLSX（SheetJS `sheet_to_html`）为 HTML 预览 + CSS 水印叠层。空态可以俏皮一点（「知识荒漠区」），其他文案直说。权限门闸用「标题 + 说明」两级，待审申请用横幅突出。动效短、轻；用户开了减少动态效果就关掉。
 
 颜色和尺寸以 `public/assets/app.css` 里的 CSS 变量为准，改视觉先改变量。

@@ -1470,7 +1470,45 @@ export async function getFile(id) {
   return data.file
 }
 
-/** Upload one or many PDFs. Returns saved records. */
+/** Humanize upload / classify error codes from POST /api/files. */
+export function uploadErrorMessage(code) {
+  switch (String(code || '')) {
+    case 'legacy_format':
+      return '旧格式（.doc / .xls）不支持，请另存为 .docx / .xlsx'
+    case 'unsupported_type':
+      return '仅支持 PDF / DOCX / XLSX'
+    case 'pdf_only':
+      return '仅支持 PDF / DOCX / XLSX'
+    case 'file_required':
+      return '请先选择文件'
+    case 'folder_not_found':
+      return '目标目录不存在'
+    case 'folder_in_trash':
+      return '目标目录在回收站中'
+    case 'workspace_mismatch':
+      return '工作区不匹配'
+    default:
+      return code ? String(code) : 'upload_failed'
+  }
+}
+
+function formatUploadFailure(data) {
+  const errs = Array.isArray(data?.errors) ? data.errors : []
+  if (errs.length === 1) {
+    const one = errs[0]
+    const msg = uploadErrorMessage(one.error)
+    return one.name ? `${one.name}：${msg}` : msg
+  }
+  if (errs.length > 1) {
+    return `上传失败（${errs.length} 个）：${uploadErrorMessage(errs[0].error)}`
+  }
+  return uploadErrorMessage(data?.error || 'upload_failed')
+}
+
+/**
+ * Upload one or many allowed documents (PDF / DOCX / XLSX).
+ * @returns {Promise<{ files: object[], errors: { name: string, error: string }[] }>}
+ */
 export async function uploadPdfs(files, opts = {}) {
   const list = Array.from(files || [])
   if (list.length === 0) throw new Error('file_required')
@@ -1480,14 +1518,17 @@ export async function uploadPdfs(files, opts = {}) {
   body.append('workspaceId', opts.workspaceId || getCurrentWorkspaceId())
   const res = await fetch(apiUrl(''), { method: 'POST', body })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'upload_failed')
-  return data.files || (data.file ? [data.file] : [])
+  if (!res.ok) throw new Error(formatUploadFailure(data))
+  return {
+    files: data.files || (data.file ? [data.file] : []),
+    errors: Array.isArray(data.errors) ? data.errors : [],
+  }
 }
 
 /** @deprecated prefer uploadPdfs */
 export async function uploadPdf(file) {
-  const saved = await uploadPdfs([file])
-  return saved[0]
+  const { files } = await uploadPdfs([file])
+  return files[0]
 }
 
 export async function patchFile(id, patch) {
@@ -1587,9 +1628,50 @@ export function bi(name, extraClass = '') {
 
 export const FOLDER_ICO = bi('folder-fill', 'tree-glyph folder-ico')
 export const FILE_ICO = bi('file-earmark-pdf-fill', 'tree-glyph file-ico')
+export const FILE_ICO_PDF = FILE_ICO
+export const FILE_ICO_DOCX = bi('file-earmark-word-fill', 'tree-glyph file-ico file-ico-docx')
+export const FILE_ICO_XLSX = bi('file-earmark-excel-fill', 'tree-glyph file-ico file-ico-xlsx')
 export const PLUS_ICO = bi('plus-lg', 'ui-ico')
 export const REFRESH_ICO = bi('arrow-clockwise', 'ui-ico')
 export const THREE_DOTS_ICO = bi('three-dots', 'ui-ico')
+
+/** @returns {'pdf' | 'docx' | 'xlsx' | 'unknown'} */
+export function filePreviewKind(fileOrName) {
+  const name = String(
+    typeof fileOrName === 'string'
+      ? fileOrName
+      : fileOrName?.originalName || fileOrName?.name || '',
+  ).toLowerCase()
+  const mime = String(
+    typeof fileOrName === 'object' && fileOrName ? fileOrName.mimeType || '' : '',
+  ).toLowerCase()
+  if (name.endsWith('.pdf') || mime === 'application/pdf') return 'pdf'
+  if (
+    name.endsWith('.docx') ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    return 'docx'
+  }
+  if (
+    name.endsWith('.xlsx') ||
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    return 'xlsx'
+  }
+  return 'unknown'
+}
+
+export function fileTypeIcon(fileOrName) {
+  switch (filePreviewKind(fileOrName)) {
+    case 'docx':
+      return FILE_ICO_DOCX
+    case 'xlsx':
+      return FILE_ICO_XLSX
+    case 'pdf':
+    default:
+      return FILE_ICO_PDF
+  }
+}
 
 export function treeTwistMarkup(isOpen) {
   return bi(isOpen ? 'chevron-down' : 'chevron-right', 'tree-twist-ico')
@@ -1663,7 +1745,7 @@ export function openConfirmSheet(opts = {}) {
         value.className = 'confirm-highlight-value'
         if (item.kind === 'file') {
           value.classList.add('confirm-highlight-file')
-          value.innerHTML = FILE_ICO
+          value.innerHTML = fileTypeIcon(item.value)
         } else if (item.kind === 'folder') {
           value.classList.add('confirm-highlight-folder')
           value.innerHTML = FOLDER_ICO
@@ -2279,13 +2361,76 @@ async function loadPdfjs() {
   return pdfjsLibPromise
 }
 
-/** Render PDF pages to canvas, then stamp watermark into each bitmap. */
-export async function renderPdfPages(host, url, watermarkLabel = '内部预览') {
+function previewStatus(host, text) {
   host.replaceChildren()
   const status = document.createElement('div')
   status.className = 'pdf-status'
-  status.textContent = '加载中…'
+  status.textContent = text
   host.appendChild(status)
+}
+
+function mountCssWatermark(shell, watermarkLabel) {
+  const mark = document.createElement('div')
+  mark.className = 'office-watermark'
+  mark.setAttribute('aria-hidden', 'true')
+  const text = `${watermarkLabel || '内部预览'} · ${new Date().toLocaleString()}`
+  // Enough tiles for tall scrolled docs without measuring the full content height.
+  for (let i = 0; i < 48; i++) {
+    const span = document.createElement('span')
+    span.textContent = text
+    mark.appendChild(span)
+  }
+  shell.appendChild(mark)
+  return mark
+}
+
+let docxPreviewPromise = null
+
+/** Lazy-load JSZip + docx-preview UMD → window.docx. */
+async function loadDocxPreview() {
+  if (typeof window !== 'undefined' && window.docx?.renderAsync) return window.docx
+  if (!docxPreviewPromise) {
+    docxPreviewPromise = (async () => {
+      const loadScript = (src, flag) =>
+        new Promise((resolve, reject) => {
+          const existing = document.querySelector(`script[${flag}]`)
+          if (existing) {
+            existing.addEventListener('load', () => resolve())
+            existing.addEventListener('error', () => reject(new Error('docx_load_failed')))
+            if (flag === 'data-jszip' && window.JSZip) resolve()
+            if (flag === 'data-docx-preview' && window.docx?.renderAsync) resolve()
+            return
+          }
+          const script = document.createElement('script')
+          script.src = src
+          script.async = true
+          script.setAttribute(flag, '1')
+          script.onload = () => resolve()
+          script.onerror = () => reject(new Error('docx_load_failed'))
+          document.head.appendChild(script)
+        })
+      if (!window.JSZip) {
+        await loadScript(`${publicPrefix()}/vendor/jszip/jszip.min.js`, 'data-jszip')
+      }
+      if (!window.docx?.renderAsync) {
+        await loadScript(
+          `${publicPrefix()}/vendor/docx-preview/docx-preview.min.js`,
+          'data-docx-preview',
+        )
+      }
+      if (!window.docx?.renderAsync) throw new Error('docx_load_failed')
+      return window.docx
+    })().catch((err) => {
+      docxPreviewPromise = null
+      throw err
+    })
+  }
+  return docxPreviewPromise
+}
+
+/** Render PDF pages to canvas, then stamp watermark into each bitmap. */
+export async function renderPdfPages(host, url, watermarkLabel = '内部预览') {
+  previewStatus(host, '加载中…')
 
   const pdfjs = await loadPdfjs()
   const task = pdfjs.getDocument({ url, withCredentials: false })
@@ -2309,8 +2454,118 @@ export async function renderPdfPages(host, url, watermarkLabel = '内部预览')
   return pdf.numPages
 }
 
-export function clearPdfPages(host) {
+/** Render DOCX via docx-preview with a CSS watermark overlay. */
+export async function renderDocxPreview(host, url, watermarkLabel = '内部预览') {
+  previewStatus(host, '加载中…')
+  const docx = await loadDocxPreview()
+  const res = await fetch(url, { credentials: 'same-origin' })
+  if (!res.ok) throw new Error('read_failed')
+  const buf = await res.arrayBuffer()
+
   host.replaceChildren()
+  host.classList.add('is-office')
+  const shell = document.createElement('div')
+  shell.className = 'office-shell'
+  const body = document.createElement('div')
+  body.className = 'office-docx'
+  shell.appendChild(body)
+  host.appendChild(shell)
+  mountCssWatermark(shell, watermarkLabel)
+
+  await docx.renderAsync(buf, body, null, {
+    className: 'docx',
+    inWrapper: true,
+    ignoreWidth: false,
+    breakPages: true,
+  })
+}
+
+/** Render XLSX as HTML tables with sheet tabs + CSS watermark. */
+export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内部预览') {
+  previewStatus(host, '加载中…')
+  const XLSX = await loadXlsx()
+  const res = await fetch(url, { credentials: 'same-origin' })
+  if (!res.ok) throw new Error('read_failed')
+  const buf = await res.arrayBuffer()
+  const wb = XLSX.read(buf, { type: 'array', cellStyles: false })
+  const names = wb.SheetNames || []
+  if (names.length === 0) throw new Error('empty_workbook')
+
+  host.replaceChildren()
+  host.classList.add('is-office')
+  const shell = document.createElement('div')
+  shell.className = 'office-shell office-sheet-shell'
+  const tabs = document.createElement('div')
+  tabs.className = 'sheet-tabs'
+  tabs.setAttribute('role', 'tablist')
+  const pane = document.createElement('div')
+  pane.className = 'sheet-pane'
+  shell.appendChild(tabs)
+  shell.appendChild(pane)
+  host.appendChild(shell)
+  mountCssWatermark(shell, watermarkLabel)
+
+  let active = names[0]
+
+  const paint = (name) => {
+    active = name
+    for (const btn of tabs.querySelectorAll('button')) {
+      const on = btn.dataset.sheet === name
+      btn.classList.toggle('is-active', on)
+      btn.setAttribute('aria-selected', on ? 'true' : 'false')
+    }
+    const sheet = wb.Sheets[name]
+    const html = XLSX.utils.sheet_to_html(sheet, { editable: false, id: 'sheet-preview' })
+    pane.innerHTML = html
+    const table = pane.querySelector('table')
+    if (table) table.classList.add('sheet-table')
+  }
+
+  for (const name of names) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'sheet-tab'
+    btn.dataset.sheet = name
+    btn.setAttribute('role', 'tab')
+    btn.textContent = name
+    btn.addEventListener('click', () => paint(name))
+    tabs.appendChild(btn)
+  }
+  paint(active)
+}
+
+/**
+ * Dispatch preview by file kind (pdf / docx / xlsx).
+ * @param {HTMLElement} host
+ * @param {{ id: string, originalName?: string, mimeType?: string }} file
+ * @param {string} [watermarkLabel]
+ */
+export async function openPreview(host, file, watermarkLabel = '内部预览') {
+  host.classList.remove('is-office')
+  const kind = filePreviewKind(file)
+  const url = contentUrl(file.id)
+  if (kind === 'pdf') {
+    await renderPdfPages(host, url, watermarkLabel)
+    return
+  }
+  if (kind === 'docx') {
+    await renderDocxPreview(host, url, watermarkLabel)
+    return
+  }
+  if (kind === 'xlsx') {
+    await renderSpreadsheetPreview(host, url, watermarkLabel)
+    return
+  }
+  throw new Error('unsupported_preview')
+}
+
+export function clearPdfPages(host) {
+  host.classList.remove('is-office')
+  host.replaceChildren()
+}
+
+export function clearPreview(host) {
+  clearPdfPages(host)
 }
 
 /** Inline SVG: simple desert dunes */

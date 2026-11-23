@@ -4,7 +4,7 @@
 
 # waxfolio
 
-**a sealed reader** — small, self-hosted controlled PDF reading: encrypt at rest, decrypt for online preview.
+**a sealed reader** — small, self-hosted controlled reading for PDF / DOCX / XLSX: encrypt at rest, decrypt for online preview. Legacy `.doc` / `.xls` are rejected.
 
 Product mark: `public/assets/favicon.svg` (site / tab), `public/assets/logo-square.svg` and `logo-square-640.png` (WeChat Work and other square app slots). Mascot source sheets (not wired into UI yet): `docs/brand/`. Details: `docs/UI.md`.
 
@@ -30,7 +30,12 @@ Open in a browser:
 
 ## Preview & watermark
 
-The reader uses **PDF.js** (`pdfjs-dist`) to paint each page onto a canvas, then draws the watermark into the same bitmap (so “Save image” still includes it). In SSO mode, logged-in viewers get `displayName · id`; otherwise the site default from settings / `WATERMARK_LABEL` is used. Stored PDFs on disk stay unmarked; fetching via the API can still yield a clean copy — locking down downloads needs a download pipeline later.
+Supported uploads: **PDF**, **DOCX**, **XLSX**. Legacy **DOC** / **XLS** are rejected (convert to DOCX / XLSX first).
+
+- **PDF:** PDF.js paints each page onto a canvas, then stamps the watermark into the bitmap (so “Save image” still includes it).
+- **DOCX / XLSX:** rendered in the browser (`docx-preview` / SheetJS) with a **CSS watermark overlay** (weaker than canvas stamping; DevTools can remove it).
+
+In SSO mode, logged-in viewers get `displayName · id`; otherwise the site default from settings / `WATERMARK_LABEL` is used. Stored blobs stay unmarked; fetching via the API can still yield a clean copy — locking down downloads needs a download pipeline later.
 
 ## Scripts
 

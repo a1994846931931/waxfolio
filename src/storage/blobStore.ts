@@ -40,14 +40,14 @@ export function getStoredFile(id: string): FileRecord | undefined {
   return getFile(id)
 }
 
-export function storePdf(params: {
+export function storeEncryptedFile(params: {
   id: string
   originalName: string
   plaintext: Buffer
+  mimeType: string
   folderId?: string | null
   workspaceId: string
 }): FileRecord {
-  const mimeType = 'application/pdf'
   const contentSha256 = sha256Hex(params.plaintext)
   const encrypted = encryptBuffer(params.plaintext, config.fileEncryptionKey)
   const target = blobPath(params.id)
@@ -60,7 +60,7 @@ export function storePdf(params: {
     id: params.id,
     workspaceId: params.workspaceId,
     originalName: params.originalName,
-    mimeType,
+    mimeType: params.mimeType,
     size: params.plaintext.length,
     contentSha256,
     createdAt: now,
@@ -76,6 +76,17 @@ export function storePdf(params: {
     throw err
   }
   return record
+}
+
+/** @deprecated prefer storeEncryptedFile */
+export function storePdf(params: {
+  id: string
+  originalName: string
+  plaintext: Buffer
+  folderId?: string | null
+  workspaceId: string
+}): FileRecord {
+  return storeEncryptedFile({ ...params, mimeType: 'application/pdf' })
 }
 
 export function patchStoredFile(id: string, patch: FilePatch): FileRecord | undefined {

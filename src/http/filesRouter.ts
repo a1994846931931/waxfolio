@@ -11,12 +11,24 @@ import {
   readDecrypted,
   restoreStored,
   softDeleteStored,
-  storePdf,
+  storeEncryptedFile,
 } from '../storage/blobStore.js'
 import { decodeUploadFilename } from '../util/filenameEncoding.js'
 import { resolveActiveWorkspaceId } from '../storage/workspaceStore.js'
 
 const MAX_FILES_PER_UPLOAD = 20
+
+const MIME_BY_KIND = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+} as const
+
+type AllowedKind = keyof typeof MIME_BY_KIND
+
+type UploadClassify =
+  | { ok: true; kind: AllowedKind; mimeType: string }
+  | { ok: false; error: 'legacy_format' | 'unsupported_type' }
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -27,10 +39,38 @@ function uploadName(file: Express.Multer.File): string {
   return decodeUploadFilename(file.originalname || 'document.pdf')
 }
 
-function isPdf(file: Express.Multer.File): boolean {
+function classifyUpload(file: Express.Multer.File): UploadClassify {
   const name = uploadName(file).toLowerCase()
-  if (name.endsWith('.pdf')) return true
-  return file.mimetype === 'application/pdf'
+  const mime = (file.mimetype || '').toLowerCase()
+
+  // Extension wins: browsers sometimes mislabel Office mimes.
+  if (name.endsWith('.pdf')) {
+    return { ok: true, kind: 'pdf', mimeType: MIME_BY_KIND.pdf }
+  }
+  if (name.endsWith('.docx')) {
+    return { ok: true, kind: 'docx', mimeType: MIME_BY_KIND.docx }
+  }
+  if (name.endsWith('.xlsx')) {
+    return { ok: true, kind: 'xlsx', mimeType: MIME_BY_KIND.xlsx }
+  }
+  if (name.endsWith('.doc') || name.endsWith('.xls')) {
+    return { ok: false, error: 'legacy_format' }
+  }
+
+  if (mime === 'application/pdf') {
+    return { ok: true, kind: 'pdf', mimeType: MIME_BY_KIND.pdf }
+  }
+  if (mime === MIME_BY_KIND.docx) {
+    return { ok: true, kind: 'docx', mimeType: MIME_BY_KIND.docx }
+  }
+  if (mime === MIME_BY_KIND.xlsx) {
+    return { ok: true, kind: 'xlsx', mimeType: MIME_BY_KIND.xlsx }
+  }
+  if (mime === 'application/msword' || mime === 'application/vnd.ms-excel') {
+    return { ok: false, error: 'legacy_format' }
+  }
+
+  return { ok: false, error: 'unsupported_type' }
 }
 
 function collectUploadFiles(req: Express.Request): Express.Multer.File[] {
@@ -179,16 +219,18 @@ filesRouter.post(
 
     for (const file of incoming) {
       const name = uploadName(file)
-      if (!isPdf(file)) {
-        errors.push({ name, error: 'pdf_only' })
+      const classified = classifyUpload(file)
+      if (!classified.ok) {
+        errors.push({ name, error: classified.error })
         continue
       }
       try {
         saved.push(
-          storePdf({
+          storeEncryptedFile({
             id: nanoid(16),
             originalName: name,
             plaintext: file.buffer,
+            mimeType: classified.mimeType,
             folderId,
             workspaceId,
           }),

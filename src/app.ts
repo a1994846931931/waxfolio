@@ -29,6 +29,8 @@ const publicDir = path.resolve(__dirname, '../public')
 const pdfjsDir = path.resolve(__dirname, '../node_modules/pdfjs-dist/build')
 const cropperDir = path.resolve(__dirname, '../node_modules/cropperjs/dist')
 const xlsxDir = path.resolve(__dirname, '../node_modules/xlsx/dist')
+const jszipDir = path.resolve(__dirname, '../node_modules/jszip/dist')
+const docxPreviewDir = path.resolve(__dirname, '../node_modules/docx-preview/dist')
 
 export function createApp() {
   const app = express()
@@ -128,6 +130,8 @@ export function createApp() {
   base.use('/vendor/pdfjs', express.static(pdfjsDir, { maxAge: '7d', fallthrough: false }))
   base.use('/vendor/cropperjs', express.static(cropperDir, { maxAge: '7d', fallthrough: false }))
   base.use('/vendor/xlsx', express.static(xlsxDir, { maxAge: '7d', fallthrough: false }))
+  base.use('/vendor/jszip', express.static(jszipDir, { maxAge: '7d', fallthrough: false }))
+  base.use('/vendor/docx-preview', express.static(docxPreviewDir, { maxAge: '7d', fallthrough: false }))
 
   function withPublicPath(p: string): string {
     const prefix = config.publicPathPrefix
