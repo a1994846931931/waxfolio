@@ -1,6 +1,6 @@
 {
   "name": "waxfolio",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "waxfolio — a sealed reader: self-hosted controlled PDF / DOCX / XLSX reading",
   "license": "MIT",

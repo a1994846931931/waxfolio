@@ -225,6 +225,7 @@
         href,
         importFolderTree,
         createUploadTask,
+        createTreeExpansionState,
         initSidebarResize,
         openUploadConfirmSheet,
         listFiles,
@@ -321,10 +322,12 @@
       document.querySelector('a[href="./admin"]').href = href('/admin')
       initSidebarResize(document.getElementById('filesSidebar'))
       mountSystemMenu({ pageLabel: '工作区管理' })
+      const treeExp = createTreeExpansionState({ page: 'admin' })
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
           selected = 'all'
           focusedFileId = null
+          treeExp.setWorkspace(getCurrentWorkspaceId())
           refresh().catch((e) => setStatus(String(e.message || e), true))
         },
       })
@@ -341,13 +344,11 @@
       let trashFiles = []
       let trashFolders = []
       let pathMap = new Map()
-      const collapsed = new Set()
       const UNFILED_TREE_ID = 'unfiled'
 
       function toggleTreeBranch(id, { allowed = true } = {}) {
         if (!allowed) return
-        if (collapsed.has(id)) collapsed.delete(id)
-        else collapsed.add(id)
+        treeExp.toggle(id)
         renderTree()
       }
 
@@ -1219,9 +1220,7 @@
       function selectFolderScope(folderId) {
         selected = folderId
         focusedFileId = null
-        for (const f of folderAncestorChain(folderId)) {
-          collapsed.delete(f.id)
-        }
+        treeExp.ensureOpenMany(folderAncestorChain(folderId).map((f) => f.id))
         render()
       }
 
@@ -1568,15 +1567,17 @@
         selected = f.folderId || 'unfiled'
         focusedFileId = f.id
         if (f.folderId) {
+          const ids = []
           let cur = f.folderId
           const seen = new Set()
           while (cur && !seen.has(cur)) {
             seen.add(cur)
-            collapsed.delete(cur)
+            ids.push(cur)
             cur = allFolders.find((x) => x.id === cur)?.parentId || null
           }
+          treeExp.ensureOpenMany(ids)
         } else {
-          collapsed.delete(UNFILED_TREE_ID)
+          treeExp.ensureOpen(UNFILED_TREE_ID)
         }
         render()
         requestAnimationFrame(() => {
@@ -1621,7 +1622,7 @@
         row.setAttribute('data-tree-drop', folder.id)
         row.style.paddingLeft = depth > 0 ? `${depth * 18}px` : ''
         if (selected === folder.id) row.classList.add('is-scope')
-        const isOpen = !collapsed.has(folder.id)
+        const isOpen = treeExp.isOpen(folder.id)
         const twist = document.createElement('button')
         twist.type = 'button'
         twist.className = 'tree-twist'
@@ -1684,7 +1685,7 @@
         const row = document.createElement('div')
         row.className = 'tree-row'
         row.setAttribute('data-tree-drop', 'unfiled')
-        const isOpen = !collapsed.has(UNFILED_TREE_ID)
+        const isOpen = treeExp.isOpen(UNFILED_TREE_ID)
         const twist = document.createElement('button')
         twist.type = 'button'
         twist.className = 'tree-twist'

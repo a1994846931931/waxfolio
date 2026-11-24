@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.7.1'
+export const APP_VERSION = '0.7.2'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -2324,6 +2324,86 @@ export function treeTwistMarkup(isOpen) {
   return bi(isOpen ? 'chevron-down' : 'chevron-right', 'tree-twist-ico')
 }
 
+const TREE_EXPANDED_KEY = 'waxfolio.treeExpanded'
+
+/**
+ * File-tree expand state: default collapsed; remembers open ids per page+workspace.
+ * @param {{ page: 'reader' | 'admin', workspaceId?: string }} opts
+ */
+export function createTreeExpansionState(opts) {
+  const page = opts.page === 'admin' ? 'admin' : 'reader'
+  let workspaceId = String(opts.workspaceId || getCurrentWorkspaceId() || DEFAULT_WORKSPACE_ID)
+  /** @type {Set<string>} */
+  let expanded = new Set()
+
+  function storageKey(wsId = workspaceId) {
+    return `${TREE_EXPANDED_KEY}.${page}.${wsId}`
+  }
+
+  function load() {
+    expanded = new Set()
+    try {
+      const raw = localStorage.getItem(storageKey())
+      if (!raw) return
+      const ids = JSON.parse(raw)
+      if (!Array.isArray(ids)) return
+      for (const id of ids) {
+        const s = String(id || '').trim()
+        if (s) expanded.add(s)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(storageKey(), JSON.stringify([...expanded]))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  load()
+
+  return {
+    /** @param {string} [wsId] */
+    setWorkspace(wsId) {
+      workspaceId = String(wsId || getCurrentWorkspaceId() || DEFAULT_WORKSPACE_ID)
+      load()
+    },
+    /** @param {string} id */
+    isOpen(id) {
+      return expanded.has(String(id))
+    },
+    /** @param {string} id */
+    toggle(id) {
+      const key = String(id)
+      if (expanded.has(key)) expanded.delete(key)
+      else expanded.add(key)
+      save()
+    },
+    /** @param {string} id */
+    ensureOpen(id) {
+      const key = String(id)
+      if (expanded.has(key)) return
+      expanded.add(key)
+      save()
+    },
+    /** @param {Iterable<string>} ids */
+    ensureOpenMany(ids) {
+      let changed = false
+      for (const id of ids) {
+        const key = String(id || '').trim()
+        if (!key || expanded.has(key)) continue
+        expanded.add(key)
+        changed = true
+      }
+      if (changed) save()
+    },
+  }
+}
+
 const SIDEBAR_W_KEY = 'waxfolio.sidebarWidth'
 export const SIDEBAR_W_DEFAULT = 260
 export const SIDEBAR_W_MIN = 220
@@ -3717,16 +3797,65 @@ function previewStatus(host, text) {
   host.appendChild(status)
 }
 
+/**
+ * Harden preview against casual exfiltration (select / copy / cut / context menu).
+ * Defense-in-depth for HTML Office previews; PDF canvas already resists text copy.
+ * Not a substitute for download controls or DevTools-proofing.
+ * @param {HTMLElement} root
+ */
+function lockPreviewExfiltration(root) {
+  if (!root || root.dataset.exfilLock === '1') return
+  root.dataset.exfilLock = '1'
+  root.classList.add('is-preview-locked')
+
+  const block = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    return false
+  }
+
+  for (const type of ['copy', 'cut', 'paste', 'selectstart', 'dragstart', 'contextmenu']) {
+    root.addEventListener(type, block, true)
+  }
+
+  root.addEventListener(
+    'keydown',
+    (e) => {
+      const key = String(e.key || '').toLowerCase()
+      const mod = e.ctrlKey || e.metaKey
+      if (!mod) return
+      // Block common copy / select-all / save / print chords while focus is in preview.
+      if (['c', 'x', 'a', 's', 'p'].includes(key)) {
+        e.preventDefault()
+        e.stopPropagation()
+        try {
+          window.getSelection()?.removeAllRanges()
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+    true,
+  )
+}
+
 function mountCssWatermark(shell, watermarkLabel) {
   const mark = document.createElement('div')
   mark.className = 'office-watermark'
   mark.setAttribute('aria-hidden', 'true')
   const text = `${watermarkLabel || '内部预览'} · ${new Date().toLocaleString()}`
-  // Enough tiles for tall scrolled docs without measuring the full content height.
-  for (let i = 0; i < 48; i++) {
-    const span = document.createElement('span')
-    span.textContent = text
-    mark.appendChild(span)
+  // Brick rows (odd rows shifted) — same idea as stampWatermark on PDF canvases.
+  const cols = 3
+  const rows = 14
+  for (let r = 0; r < rows; r++) {
+    const row = document.createElement('div')
+    row.className = 'office-watermark-row' + (r % 2 === 1 ? ' is-offset' : '')
+    for (let c = 0; c < cols; c++) {
+      const span = document.createElement('span')
+      span.textContent = text
+      row.appendChild(span)
+    }
+    mark.appendChild(row)
   }
   shell.appendChild(mark)
   return mark
@@ -3776,8 +3905,91 @@ async function loadDocxPreview() {
   return docxPreviewPromise
 }
 
+/**
+ * @typedef {{ kind: string, current?: number, total?: number, label?: string }} ReadingMeta
+ * @typedef {(meta: ReadingMeta) => void} ReadingMetaHandler
+ */
+
+/** Format reader toolbar meta (page / sheet position). */
+export function formatReadingMeta(meta) {
+  if (!meta) return ''
+  if (meta.label) return String(meta.label)
+  const cur = Number(meta.current)
+  const total = Number(meta.total)
+  if (!Number.isFinite(cur) || !Number.isFinite(total) || total < 1) return ''
+  if (meta.kind === 'xlsx') return `工作表 ${cur} / ${total}`
+  return `${cur} / ${total}`
+}
+
+function disposePreviewMeta(host) {
+  if (!host) return
+  const dispose = host._previewMetaDispose
+  if (typeof dispose === 'function') {
+    try {
+      dispose()
+    } catch {
+      /* ignore */
+    }
+  }
+  host._previewMetaDispose = null
+}
+
+/**
+ * Track which page-like element is most visible in a scroll root.
+ * @param {Element} scrollRoot
+ * @param {Element[]} pageEls
+ * @param {{ kind: string, onReadingMeta?: ReadingMetaHandler }} opts
+ * @returns {() => void}
+ */
+function mountScrollPageMeta(scrollRoot, pageEls, opts) {
+  const onReadingMeta = opts.onReadingMeta
+  if (!onReadingMeta || !pageEls.length) return () => {}
+
+  const total = pageEls.length
+  let current = 0
+  const emit = (n) => {
+    if (n === current) return
+    current = n
+    onReadingMeta({ kind: opts.kind, current, total })
+  }
+  emit(1)
+
+  const ratios = new Map()
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        ratios.set(entry.target, entry.intersectionRatio)
+      }
+      let bestIdx = 0
+      let bestRatio = -1
+      pageEls.forEach((el, i) => {
+        const r = ratios.get(el) ?? 0
+        if (r > bestRatio) {
+          bestRatio = r
+          bestIdx = i
+        }
+      })
+      if (bestRatio >= 0) emit(bestIdx + 1)
+    },
+    { root: scrollRoot, threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+  )
+  for (const el of pageEls) io.observe(el)
+  return () => io.disconnect()
+}
+
+function findDocxPageEls(root) {
+  if (!root) return []
+  const wrapper = root.querySelector('.docx-wrapper') || root
+  const sections = [...wrapper.querySelectorAll(':scope > section')]
+  if (sections.length > 0) return sections
+  const articles = [...wrapper.querySelectorAll(':scope > article')]
+  if (articles.length > 0) return articles
+  return []
+}
+
 /** Render PDF pages to canvas, then stamp watermark into each bitmap. */
-export async function renderPdfPages(host, url, watermarkLabel = '内部预览') {
+export async function renderPdfPages(host, url, watermarkLabel = '内部预览', opts = {}) {
+  disposePreviewMeta(host)
   previewStatus(host, '加载中…')
 
   const pdfjs = await loadPdfjs()
@@ -3799,11 +4011,17 @@ export async function renderPdfPages(host, url, watermarkLabel = '内部预览')
     await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
     stampWatermark(canvas, watermarkLabel)
   }
+  const pages = [...host.querySelectorAll('.pdf-page')]
+  host._previewMetaDispose = mountScrollPageMeta(host, pages, {
+    kind: 'pdf',
+    onReadingMeta: opts.onReadingMeta,
+  })
   return pdf.numPages
 }
 
 /** Render DOCX via docx-preview with a CSS watermark overlay. */
-export async function renderDocxPreview(host, url, watermarkLabel = '内部预览') {
+export async function renderDocxPreview(host, url, watermarkLabel = '内部预览', opts = {}) {
+  disposePreviewMeta(host)
   previewStatus(host, '加载中…')
   const docx = await loadDocxPreview()
   const res = await fetch(url, { credentials: 'same-origin' })
@@ -3826,10 +4044,21 @@ export async function renderDocxPreview(host, url, watermarkLabel = '内部预�
     ignoreWidth: false,
     breakPages: true,
   })
+
+  const pages = findDocxPageEls(body)
+  if (pages.length > 0) {
+    host._previewMetaDispose = mountScrollPageMeta(shell, pages, {
+      kind: 'docx',
+      onReadingMeta: opts.onReadingMeta,
+    })
+  } else {
+    opts.onReadingMeta?.({ kind: 'docx', label: 'Word' })
+  }
 }
 
 /** Render XLSX as HTML tables with sheet tabs + CSS watermark. */
-export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内部预览') {
+export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内部预览', opts = {}) {
+  disposePreviewMeta(host)
   previewStatus(host, '加载中…')
   const XLSX = await loadXlsx()
   const res = await fetch(url, { credentials: 'same-origin' })
@@ -3867,6 +4096,12 @@ export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内�
     pane.innerHTML = html
     const table = pane.querySelector('table')
     if (table) table.classList.add('sheet-table')
+    const idx = names.indexOf(name)
+    opts.onReadingMeta?.({
+      kind: 'xlsx',
+      current: idx >= 0 ? idx + 1 : 1,
+      total: names.length,
+    })
   }
 
   for (const name of names) {
@@ -3886,28 +4121,38 @@ export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内�
  * Dispatch preview by file kind (pdf / docx / xlsx).
  * @param {HTMLElement} host
  * @param {{ id: string, originalName?: string, mimeType?: string }} file
- * @param {string} [watermarkLabel]
+ * @param {string | { watermarkLabel?: string, onReadingMeta?: ReadingMetaHandler }} [watermarkOrOpts]
  */
-export async function openPreview(host, file, watermarkLabel = '内部预览') {
+export async function openPreview(host, file, watermarkOrOpts = '内部预览') {
+  const opts =
+    typeof watermarkOrOpts === 'string' || watermarkOrOpts == null
+      ? { watermarkLabel: watermarkOrOpts || '内部预览' }
+      : watermarkOrOpts
+  const watermarkLabel = opts.watermarkLabel || '内部预览'
+  const renderOpts = { onReadingMeta: opts.onReadingMeta }
+
+  disposePreviewMeta(host)
   host.classList.remove('is-office')
+  lockPreviewExfiltration(host)
   const kind = filePreviewKind(file)
   const url = contentUrl(file.id)
   if (kind === 'pdf') {
-    await renderPdfPages(host, url, watermarkLabel)
+    await renderPdfPages(host, url, watermarkLabel, renderOpts)
     return
   }
   if (kind === 'docx') {
-    await renderDocxPreview(host, url, watermarkLabel)
+    await renderDocxPreview(host, url, watermarkLabel, renderOpts)
     return
   }
   if (kind === 'xlsx') {
-    await renderSpreadsheetPreview(host, url, watermarkLabel)
+    await renderSpreadsheetPreview(host, url, watermarkLabel, renderOpts)
     return
   }
   throw new Error('unsupported_preview')
 }
 
 export function clearPdfPages(host) {
+  disposePreviewMeta(host)
   host.classList.remove('is-office')
   host.replaceChildren()
 }

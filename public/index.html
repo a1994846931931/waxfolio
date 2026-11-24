@@ -64,9 +64,9 @@
           <div class="main-stage">
             <div class="desert" id="desert">
               <div id="desertArt"></div>
-              <h2>您已来到知识荒漠区</h2>
-              <p>这里还没有打开任何现行文件。从左侧选一份，或到「工作区管理」上传第一份文件。</p>
-              <button type="button" class="btn btn-accent" id="desertCta">回到目录</button>
+              <h2 id="desertTitle">未选择文件</h2>
+              <p id="desertText">从左侧目录中选择一份文件开始阅读。</p>
+              <button type="button" class="btn btn-accent" id="desertCta">浏览目录</button>
             </div>
             <div class="viewer-wrap" id="viewerWrap">
               <div class="pdf-host" id="pdfHost"></div>
@@ -89,7 +89,7 @@
         buildFolderTree,
         clearPreview,
         fetchPublicConfig,
-        formatSize,
+        formatReadingMeta,
         getCachedWorkspace,
         getCurrentWorkspaceId,
         getFile,
@@ -97,6 +97,7 @@
         listFiles,
         listFolders,
         listWorkspaces,
+        createTreeExpansionState,
         initSidebarResize,
         mountSystemMenu,
         mountWorkspaceSwitcher,
@@ -117,6 +118,8 @@
         workspaceApplyAdminBtn: document.getElementById('workspaceApplyAdminBtn'),
         desert: document.getElementById('desert'),
         desertArt: document.getElementById('desertArt'),
+        desertTitle: document.getElementById('desertTitle'),
+        desertText: document.getElementById('desertText'),
         desertCta: document.getElementById('desertCta'),
         viewerWrap: document.getElementById('viewerWrap'),
         pdfHost: document.getElementById('pdfHost'),
@@ -138,14 +141,33 @@
       let folders = []
       let watermarkLabel = '内部预览'
       let renderSeq = 0
-      const collapsed = new Set()
       const UNFILED_TREE_ID = 'unfiled'
+      const treeExp = createTreeExpansionState({ page: 'reader' })
 
       function toggleTreeBranch(id, { allowed = true } = {}) {
         if (!allowed) return
-        if (collapsed.has(id)) collapsed.delete(id)
-        else collapsed.add(id)
+        treeExp.toggle(id)
         renderTree()
+      }
+
+      /** Idle stage: true empty library (desert) vs files exist but none open. */
+      function paintIdleStage() {
+        const hasFiles = files.length > 0
+        els.desert.classList.toggle('is-idle', hasFiles)
+        els.desertArt.hidden = hasFiles
+        if (hasFiles) {
+          els.desertTitle.textContent = '未选择文件'
+          els.desertText.textContent = '从左侧目录中选择一份文件开始阅读。'
+          els.desertCta.hidden = true
+        } else {
+          els.desertTitle.textContent = '您已来到知识荒漠区'
+          els.desertText.textContent =
+            '本区还没有文件。有管理权限时可到「工作区管理」上传第一份。'
+          els.desertCta.textContent = '前往工作区管理'
+          els.desertCta.hidden = false
+        }
+        els.docTitle.textContent = hasFiles ? '未选择文件' : '知识荒漠区'
+        els.docMeta.textContent = ''
       }
 
       function showDesert(show) {
@@ -156,8 +178,7 @@
           selectedId = null
           renderSeq += 1
           clearPreview(els.pdfHost)
-          els.docTitle.textContent = '未选择文件'
-          els.docMeta.textContent = ''
+          paintIdleStage()
           for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
             btn.classList.remove('active')
           }
@@ -192,7 +213,7 @@
         const row = document.createElement('div')
         row.className = 'tree-row tree-row-folder'
         row.style.paddingLeft = depth > 0 ? `${depth * 18}px` : ''
-        const isOpen = !collapsed.has(folder.id)
+        const isOpen = treeExp.isOpen(folder.id)
         const twist = document.createElement('button')
         twist.type = 'button'
         twist.className = 'tree-twist'
@@ -234,7 +255,7 @@
         li.className = 'tree-node'
         const row = document.createElement('div')
         row.className = 'tree-row'
-        const isOpen = !collapsed.has(UNFILED_TREE_ID)
+        const isOpen = treeExp.isOpen(UNFILED_TREE_ID)
         const twist = document.createElement('button')
         twist.type = 'button'
         twist.className = 'tree-twist'
@@ -298,23 +319,43 @@
       }
 
       async function openFile(f) {
-        if (!f.folderId) collapsed.delete(UNFILED_TREE_ID)
+        if (f.folderId) {
+          const ids = []
+          let cur = f.folderId
+          const seen = new Set()
+          while (cur && !seen.has(cur)) {
+            seen.add(cur)
+            ids.push(cur)
+            cur = folders.find((x) => x.id === cur)?.parentId || null
+          }
+          treeExp.ensureOpenMany(ids)
+        } else {
+          treeExp.ensureOpen(UNFILED_TREE_ID)
+        }
         selectedId = f.id
+        renderTree()
         for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
           btn.classList.toggle('active', btn.dataset.id === f.id)
         }
         els.docTitle.textContent = f.originalName
-        els.docMeta.textContent = `${formatSize(f.size)} · ${new Date(f.createdAt).toLocaleString()}`
+        els.docMeta.textContent = ''
         showDesert(false)
         const seq = ++renderSeq
         els.viewerWrap.classList.remove('is-on')
         requestAnimationFrame(() => els.viewerWrap.classList.add('is-on'))
         try {
-          await openPreview(els.pdfHost, f, watermarkLabel)
+          await openPreview(els.pdfHost, f, {
+            watermarkLabel,
+            onReadingMeta: (meta) => {
+              if (seq !== renderSeq) return
+              els.docMeta.textContent = formatReadingMeta(meta)
+            },
+          })
           if (seq !== renderSeq) return
         } catch (e) {
           if (seq !== renderSeq) return
           clearPreview(els.pdfHost)
+          els.docMeta.textContent = ''
           const err = document.createElement('div')
           err.className = 'pdf-status'
           const msg = e.message === 'unsupported_preview' ? '暂不支持该格式预览' : e.message || e
@@ -394,8 +435,7 @@
       })
 
       els.desertCta.addEventListener('click', () => {
-        els.treeRoot.querySelector('button[data-id]')?.focus()
-        document.querySelector('.sidebar')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        location.href = href('/admin')
       })
 
       els.closeBtn.addEventListener('click', () => {
@@ -443,6 +483,7 @@
         onChange: () => {
           selectedId = null
           showDesert(true)
+          treeExp.setWorkspace(getCurrentWorkspaceId())
           refresh().catch((e) => alert(String(e.message || e)))
         },
       })

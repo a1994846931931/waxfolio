@@ -2038,10 +2038,25 @@ body.is-file-dragging .tree-row-folder[data-tree-drop] {
   gap: 12px;
 }
 
+/* Controlled reading: no casual select/copy from preview DOM (esp. DOCX/XLSX HTML). */
+.pdf-host.is-preview-locked,
+.pdf-host.is-preview-locked * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none;
+}
+
 .pdf-host.is-office {
   align-items: stretch;
   padding: 0;
   gap: 0;
+}
+
+.office-docx,
+.sheet-pane,
+.sheet-table {
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 
 .pdf-page {
@@ -2154,16 +2169,32 @@ body.is-file-dragging .tree-row-folder[data-tree-drop] {
   position: absolute;
   inset: 0;
   z-index: 3;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 48px 24px;
-  padding: 40px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 56px;
+  padding: 36px 8px 80px;
   overflow: hidden;
   user-select: none;
 }
 
+.office-watermark-row {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  gap: 28px;
+  flex: 0 0 auto;
+}
+
+/* Alternate rows shift ~half a tile, matching PDF canvas brick layout. */
+.office-watermark-row.is-offset {
+  transform: translateX(16%);
+}
+
 .office-watermark span {
   display: block;
+  flex: 0 1 auto;
+  min-width: 0;
   text-align: center;
   font: 500 14px "DM Sans", "Noto Sans SC", sans-serif;
   color: #37352f;
@@ -2223,6 +2254,24 @@ body.is-file-dragging .tree-row-folder[data-tree-drop] {
   font-size: 14px;
   line-height: 1.55;
   color: var(--ink-soft);
+}
+
+/* Files exist, none open — quiet prompt, no desert art. */
+.desert.is-idle {
+  gap: 10px;
+}
+
+.desert.is-idle h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  letter-spacing: -0.01em;
+}
+
+.desert.is-idle p {
+  max-width: 280px;
+  color: var(--ink-faint);
 }
 
 /* —— buttons —— */
