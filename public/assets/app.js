@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.5.0'
+export const APP_VERSION = '0.7.1'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -2274,7 +2274,7 @@ export function bi(name, extraClass = '') {
 }
 
 export const FOLDER_ICO = bi('folder-fill', 'tree-glyph folder-ico')
-export const FILE_ICO = bi('file-earmark-pdf-fill', 'tree-glyph file-ico')
+export const FILE_ICO = bi('file-earmark-pdf-fill', 'tree-glyph file-ico file-ico-pdf')
 export const FILE_ICO_PDF = FILE_ICO
 export const FILE_ICO_DOCX = bi('file-earmark-word-fill', 'tree-glyph file-ico file-ico-docx')
 export const FILE_ICO_XLSX = bi('file-earmark-excel-fill', 'tree-glyph file-ico file-ico-xlsx')
@@ -2322,6 +2322,190 @@ export function fileTypeIcon(fileOrName) {
 
 export function treeTwistMarkup(isOpen) {
   return bi(isOpen ? 'chevron-down' : 'chevron-right', 'tree-twist-ico')
+}
+
+const SIDEBAR_W_KEY = 'waxfolio.sidebarWidth'
+export const SIDEBAR_W_DEFAULT = 260
+export const SIDEBAR_W_MIN = 220
+export const SIDEBAR_W_MAX = 400
+
+function prefersReducedMotion() {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
+
+function clampSidebarWidth(px) {
+  const n = Math.round(Number(px))
+  if (!Number.isFinite(n)) return SIDEBAR_W_DEFAULT
+  return Math.min(SIDEBAR_W_MAX, Math.max(SIDEBAR_W_MIN, n))
+}
+
+/** Apply sidebar width via CSS var (clamped). */
+export function applySidebarWidth(px) {
+  const w = clampSidebarWidth(px)
+  document.documentElement.style.setProperty('--sidebar-w', `${w}px`)
+  return w
+}
+
+/** Pause before marquee so the start of the name can be read. */
+const NAME_SCROLL_HOLD_MS = 900
+
+function stopOverflowNameScroll(nameEl) {
+  if (!nameEl) return
+  if (nameEl._nameScrollTimer != null) {
+    clearTimeout(nameEl._nameScrollTimer)
+    nameEl._nameScrollTimer = null
+  }
+  nameEl.classList.remove('is-scrolling')
+  const anim = nameEl._nameScrollAnim
+  if (anim) {
+    try {
+      anim.cancel()
+    } catch {
+      /* ignore */
+    }
+    nameEl._nameScrollAnim = null
+  }
+  const textEl = nameEl.querySelector(':scope > .file-name-text')
+  if (textEl) {
+    textEl.style.removeProperty('max-width')
+    textEl.style.removeProperty('transform')
+  }
+}
+
+function measureNameOverflow(nameEl, textEl) {
+  const visible = nameEl.clientWidth
+  if (visible <= 0) return 0
+  // Parent clips the label; temporarily uncap the inner span to read full text width.
+  const prevMax = textEl.style.maxWidth
+  textEl.style.maxWidth = 'none'
+  const full = textEl.scrollWidth
+  textEl.style.maxWidth = prevMax
+  return full - visible
+}
+
+function startOverflowNameScroll(nameEl) {
+  if (!nameEl || prefersReducedMotion()) return
+  const textEl = nameEl.querySelector(':scope > .file-name-text')
+  if (!textEl) return
+  stopOverflowNameScroll(nameEl)
+  const overflow = measureNameOverflow(nameEl, textEl)
+  if (overflow <= 2) return
+  const durMs = Math.round(Math.min(14, Math.max(6, overflow / 40)) * 1000)
+  // Hold on the leading text first; leave cancels via stopOverflowNameScroll.
+  nameEl._nameScrollTimer = setTimeout(() => {
+    nameEl._nameScrollTimer = null
+    if (!nameEl.isConnected || prefersReducedMotion()) return
+    nameEl.classList.add('is-scrolling')
+    // WAAPI avoids flaky CSS-var keyframes.
+    try {
+      nameEl._nameScrollAnim = textEl.animate(
+        [{ transform: 'translateX(0)' }, { transform: `translateX(${-overflow}px)` }],
+        { duration: durMs, easing: 'linear', fill: 'forwards' },
+      )
+    } catch {
+      nameEl.classList.remove('is-scrolling')
+    }
+  }, NAME_SCROLL_HOLD_MS)
+}
+
+/**
+ * Paint a tree `.file-name` with overflow ellipsis + hover marquee.
+ * @param {HTMLElement} nameEl
+ * @param {string} name
+ * @param {{ title?: string, host?: HTMLElement }} [opts]
+ */
+export function setTreeLabelName(nameEl, name, opts = {}) {
+  if (!nameEl) return
+  const text = String(name ?? '')
+  let textEl = nameEl.querySelector(':scope > .file-name-text')
+  if (!textEl) {
+    textEl = document.createElement('span')
+    textEl.className = 'file-name-text'
+    nameEl.replaceChildren(textEl)
+  }
+  textEl.textContent = text
+  stopOverflowNameScroll(nameEl)
+
+  const host = opts.host || nameEl.closest('button') || nameEl
+  host.title = opts.title != null ? String(opts.title) : text
+
+  if (!host.dataset.nameScrollBound) {
+    host.dataset.nameScrollBound = '1'
+    host.addEventListener('mouseenter', () => startOverflowNameScroll(nameEl))
+    host.addEventListener('mouseleave', () => stopOverflowNameScroll(nameEl))
+  }
+}
+
+/**
+ * Drag handle on the sidebar's right edge; persists width in localStorage.
+ * @param {HTMLElement | null} sidebarEl
+ */
+export function initSidebarResize(sidebarEl) {
+  if (!sidebarEl || sidebarEl.dataset.resizeReady === '1') return
+  sidebarEl.dataset.resizeReady = '1'
+
+  try {
+    const stored = localStorage.getItem(SIDEBAR_W_KEY)
+    if (stored != null && stored !== '') applySidebarWidth(stored)
+  } catch {
+    /* ignore */
+  }
+
+  const handle = document.createElement('div')
+  handle.className = 'sidebar-resizer'
+  handle.title = '拖动调整宽度（双击复位）'
+  handle.setAttribute('role', 'separator')
+  handle.setAttribute('aria-orientation', 'vertical')
+  handle.setAttribute('aria-label', '调整侧栏宽度')
+  sidebarEl.appendChild(handle)
+
+  const persist = (w) => {
+    try {
+      localStorage.setItem(SIDEBAR_W_KEY, String(w))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  handle.addEventListener('dblclick', (e) => {
+    e.preventDefault()
+    persist(applySidebarWidth(SIDEBAR_W_DEFAULT))
+  })
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return
+    e.preventDefault()
+    const startX = e.clientX
+    const startW =
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w')) ||
+      SIDEBAR_W_DEFAULT
+    const pointerId = e.pointerId
+    handle.setPointerCapture?.(pointerId)
+    document.body.classList.add('is-sidebar-resizing')
+
+    const onMove = (ev) => {
+      applySidebarWidth(startW + (ev.clientX - startX))
+    }
+    const onUp = (ev) => {
+      handle.releasePointerCapture?.(pointerId)
+      document.body.classList.remove('is-sidebar-resizing')
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      const finalW =
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w')) ||
+        SIDEBAR_W_DEFAULT
+      persist(clampSidebarWidth(finalW))
+      void ev
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  })
 }
 
 /**

@@ -225,8 +225,10 @@
         href,
         importFolderTree,
         createUploadTask,
+        initSidebarResize,
         openUploadConfirmSheet,
         listFiles,
+        setTreeLabelName,
         listFolders,
         listJoinRequests,
         listWorkspaceMembers,
@@ -317,6 +319,7 @@
       els.desertArt.innerHTML = DESERT_SVG
       document.querySelector('a[href="./"]').href = href('/')
       document.querySelector('a[href="./admin"]').href = href('/admin')
+      initSidebarResize(document.getElementById('filesSidebar'))
       mountSystemMenu({ pageLabel: '工作区管理' })
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
@@ -1593,11 +1596,14 @@
           .filter(Boolean)
           .join(' ')
         btn.innerHTML = `${fileTypeIcon(f)}<span class="file-name"></span>`
-        btn.querySelector('.file-name').textContent = f.originalName
         const baseTitle = f.visible === false ? '已隐藏' : f.originalName
-        btn.title = treeFileMoveEnabled()
+        const title = treeFileMoveEnabled()
           ? `${baseTitle}（拖到目录行可移动）`
           : baseTitle
+        setTreeLabelName(btn.querySelector('.file-name'), f.originalName, {
+          host: btn,
+          title,
+        })
         if (treeFileMoveEnabled()) {
           btn.draggable = true
           btn.classList.add('tree-file-draggable')
@@ -1629,8 +1635,7 @@
         btn.type = 'button'
         btn.className = 'tree-folder'
         btn.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
-        btn.querySelector('.file-name').textContent = folder.name
-        btn.title = folder.name
+        setTreeLabelName(btn.querySelector('.file-name'), folder.name, { host: btn })
         btn.addEventListener('dblclick', (e) => {
           e.preventDefault()
           selectFolderScope(folder.id)

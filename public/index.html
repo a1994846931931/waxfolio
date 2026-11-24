@@ -97,10 +97,12 @@
         listFiles,
         listFolders,
         listWorkspaces,
+        initSidebarResize,
         mountSystemMenu,
         mountWorkspaceSwitcher,
         openPreview,
         setCurrentWorkspaceId,
+        setTreeLabelName,
         workspaceHasRead,
         workspaceHasWrite,
       } from './assets/app.js'
@@ -178,7 +180,7 @@
         btn.dataset.id = f.id
         if (f.id === selectedId) btn.classList.add('active')
         btn.innerHTML = `${fileTypeIcon(f)}<span class="file-name"></span>`
-        btn.querySelector('.file-name').textContent = f.originalName
+        setTreeLabelName(btn.querySelector('.file-name'), f.originalName, { host: btn })
         btn.addEventListener('click', () => openFile(f))
         return btn
       }
@@ -204,7 +206,7 @@
         label.type = 'button'
         label.className = 'tree-folder'
         label.innerHTML = `${FOLDER_ICO}<span class="file-name"></span>`
-        label.querySelector('.file-name').textContent = folder.name
+        setTreeLabelName(label.querySelector('.file-name'), folder.name, { host: label })
         row.addEventListener('click', (e) => {
           if (e.target.closest('.tree-twist')) return
           toggleTreeBranch(folder.id)
@@ -435,6 +437,7 @@
       })
 
       showDesert(true)
+      initSidebarResize(document.querySelector('.sidebar'))
       mountSystemMenu({ pageLabel: '阅读', refreshBrand: false })
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
