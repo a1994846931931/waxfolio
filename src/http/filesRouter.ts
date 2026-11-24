@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
 import multer from 'multer'
 import { nanoid } from 'nanoid'
 import { denyUnlessWorkspaceAccess } from '../auth/workspaceAccess.js'
@@ -13,6 +13,11 @@ import {
   softDeleteStored,
   storeEncryptedFile,
 } from '../storage/blobStore.js'
+import {
+  convertOfficeToPdf,
+  isConvertibleOfficeName,
+  pdfNameFromOffice,
+} from '../convert/officeToPdf.js'
 import { decodeUploadFilename } from '../util/filenameEncoding.js'
 import { resolveActiveWorkspaceId } from '../storage/workspaceStore.js'
 
@@ -84,6 +89,107 @@ function collectUploadFiles(req: Express.Request): Express.Multer.File[] {
 }
 
 export const filesRouter = Router()
+
+const convertUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: config.maxUploadBytes, files: 1 },
+})
+
+/**
+ * Convert DOC/DOCX/XLS/XLSX to PDF and store the PDF only (write access required).
+ * Must be registered before `/:id` routes. Alias: /convert-docx (compat).
+ */
+async function handleConvertToPdf(req: Request, res: Response) {
+  const file = req.file
+  if (!file) {
+    res.status(400).json({ error: 'file_required' })
+    return
+  }
+
+  const name = uploadName(file)
+  if (!isConvertibleOfficeName(name)) {
+    res.status(400).json({
+      error: 'unsupported_type',
+      message: '仅支持将 .doc / .docx / .xls / .xlsx 转为 PDF。',
+    })
+    return
+  }
+
+  let folderId: string | null = null
+  const rawFolder = typeof req.body?.folderId === 'string' ? req.body.folderId.trim() : ''
+  if (rawFolder && rawFolder !== 'null') folderId = rawFolder
+
+  let workspaceId: string
+  try {
+    workspaceId = resolveActiveWorkspaceId(
+      typeof req.body?.workspaceId === 'string' ? req.body.workspaceId : '',
+    )
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'WORKSPACE_NOT_FOUND') {
+      res.status(404).json({ error: 'workspace_not_found' })
+      return
+    }
+    throw err
+  }
+  if (!denyUnlessWorkspaceAccess(req, res, workspaceId, 'write')) return
+
+  try {
+    const pdfBuf = await convertOfficeToPdf(file.buffer)
+    const record = storeEncryptedFile({
+      id: nanoid(16),
+      originalName: pdfNameFromOffice(name),
+      plaintext: pdfBuf,
+      mimeType: MIME_BY_KIND.pdf,
+      folderId,
+      workspaceId,
+    })
+    res.status(201).json({ file: record })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    const message = String((err as Error)?.message || '')
+    console.error('[files/convert-to-pdf]', err)
+    if (
+      code === 'NOT_CONVERTIBLE' ||
+      code === 'NOT_DOCX' ||
+      code === 'LEGACY_PARSE_FAILED' ||
+      code === 'PARSE_FAILED'
+    ) {
+      res.status(400).json({
+        error: code === 'LEGACY_PARSE_FAILED' ? 'legacy_parse_failed' : 'not_convertible',
+        message:
+          message ||
+          '无法转换该文件，请用 Word / Excel 另存为 .docx / .xlsx 后再上传。',
+      })
+      return
+    }
+    if (code === 'FOLDER_NOT_FOUND') {
+      res.status(400).json({ error: 'folder_not_found' })
+      return
+    }
+    if (code === 'FOLDER_IN_TRASH') {
+      res.status(400).json({ error: 'folder_in_trash' })
+      return
+    }
+    if (code === 'WORKSPACE_MISMATCH') {
+      res.status(400).json({ error: 'workspace_mismatch' })
+      return
+    }
+    res.status(500).json({
+      error: 'convert_failed',
+      message:
+        message ||
+        '转为 PDF 失败。旧版 .doc / .xls 请另存为 .docx / .xlsx 后上传原件；.docx / .xlsx 可改选「上传」。',
+    })
+  }
+}
+
+filesRouter.post('/convert-to-pdf', convertUpload.single('file'), (req, res) => {
+  void handleConvertToPdf(req, res)
+})
+filesRouter.post('/convert-docx', convertUpload.single('file'), (req, res) => {
+  void handleConvertToPdf(req, res)
+})
 
 filesRouter.get('/', (req, res) => {
   try {

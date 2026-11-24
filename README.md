@@ -4,7 +4,7 @@
 
 # waxfolio
 
-**a sealed reader** — small, self-hosted controlled reading for PDF / DOCX / XLSX: encrypt at rest, decrypt for online preview. Legacy `.doc` / `.xls` are rejected.
+**a sealed reader** — small, self-hosted controlled reading for PDF / DOCX / XLSX: encrypt at rest, decrypt for online preview. Legacy `.doc` / `.xls` import as PDF via server conversion.
 
 Product mark: `public/assets/favicon.svg` (site / tab), `public/assets/logo-square.svg` and `logo-square-640.png` (WeChat Work and other square app slots). Mascot source sheets (not wired into UI yet): `docs/brand/`. Details: `docs/UI.md`.
 
@@ -30,7 +30,7 @@ Open in a browser:
 
 ## Preview & watermark
 
-Supported uploads: **PDF**, **DOCX**, **XLSX**. Legacy **DOC** / **XLS** are rejected (convert to DOCX / XLSX first).
+Supported uploads: **PDF**, **DOCX**, **XLSX** as originals. Legacy **DOC** / **XLS** convert to **PDF** on import (reamkit).
 
 - **PDF:** PDF.js paints each page onto a canvas, then stamps the watermark into the bitmap (so “Save image” still includes it).
 - **DOCX / XLSX:** rendered in the browser (`docx-preview` / SheetJS) with a **CSS watermark overlay** (weaker than canvas stamping; DevTools can remove it).

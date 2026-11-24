@@ -110,16 +110,31 @@
 
               <div class="admin-card" id="uploadCard">
                 <h3>上传文件</h3>
-                <div class="upload-row">
+                <div
+                  class="upload-dropzone"
+                  id="uploadDropzone"
+                  tabindex="0"
+                  role="button"
+                  aria-label="拖拽或选择 PDF / DOCX / XLSX 或文件夹上传"
+                >
                   <input
                     id="file"
                     type="file"
-                    accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    accept=".pdf,.docx,.xlsx,.doc,.xls,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/msword,application/vnd.ms-excel"
                     multiple
+                    hidden
                   />
-                  <button type="button" class="btn btn-primary" id="uploadBtn">上传并加密保存</button>
+                  <input id="folder" type="file" webkitdirectory directory multiple hidden />
+                  <p class="upload-dropzone-title">将文件或文件夹拖到此处</p>
+                  <p class="hint" id="uploadHint">
+                    支持 PDF / DOCX / XLSX 原件；旧版 .doc / .xls 可在确认时转为 PDF。多文件单次最多 20
+                    个；文件夹导入最多 200 个、总大小 500MB、深度 8 层。确认后再上传。
+                  </p>
+                  <div class="upload-dropzone-actions">
+                    <button type="button" class="btn btn-primary" id="uploadBtn">选择文件</button>
+                    <button type="button" class="btn btn-ghost" id="uploadFolderBtn">选择文件夹</button>
+                  </div>
                 </div>
-                <p class="hint" id="uploadHint">可一次选择多个 PDF / DOCX / XLSX（不含旧版 .doc / .xls），最多 20 个。将保存到「未分类」。</p>
                 <div class="status" id="status"></div>
               </div>
 
@@ -174,6 +189,8 @@
       </form>
     </dialog>
 
+    <div class="upload-task-dock" id="uploadTaskDock" hidden></div>
+
     <script type="module">
       import {
         DESERT_SVG,
@@ -188,11 +205,15 @@
         applyToBecomeWorkspaceAdmin,
         applyToWorkspace,
         approveJoinRequest,
+        analyzeUploadSelection,
         buildFolderTree,
+        collectFilesFromDataTransfer,
+        convertDocxUpload,
         createFolder,
         deleteFile,
         deleteFolder,
         folderErrorMessage,
+        folderImportLimitMessage,
         THREE_DOTS_ICO,
         fetchAuthStatus,
         flashStatus,
@@ -202,6 +223,9 @@
         getCachedWorkspace,
         getCurrentWorkspaceId,
         href,
+        importFolderTree,
+        createUploadTask,
+        openUploadConfirmSheet,
         listFiles,
         listFolders,
         listJoinRequests,
@@ -224,6 +248,7 @@
         restoreFolder,
         setAdminNavAttention,
         setFileVisible,
+        supportsDirectoryUpload,
         uploadPdfs,
         workspaceHasRead,
         workspaceHasWrite,
@@ -232,9 +257,12 @@
 
       const els = {
         file: document.getElementById('file'),
+        folder: document.getElementById('folder'),
         uploadBtn: document.getElementById('uploadBtn'),
+        uploadFolderBtn: document.getElementById('uploadFolderBtn'),
         uploadHint: document.getElementById('uploadHint'),
         uploadCard: document.getElementById('uploadCard'),
+        uploadDropzone: document.getElementById('uploadDropzone'),
         adminPanel: document.getElementById('adminPanel'),
         status: document.getElementById('status'),
         tbody: document.getElementById('tbody'),
@@ -1465,7 +1493,7 @@
 
         els.filesCardTitle.textContent = '已存文件'
         const uploadBase =
-          '可一次选择多个 PDF / DOCX / XLSX（不含旧版 .doc / .xls），最多 20 个'
+          '支持 PDF / DOCX / XLSX 原件；旧版 .doc / .xls 可转为 PDF。多文件单次最多 20 个；文件夹导入最多 200 个、总大小 500MB、深度 8 层，确认后再上传'
         if (selected === 'all') {
           els.uploadHint.textContent = `${uploadBase}。将保存到「未分类」。`
         } else if (selected === 'unfiled') {
@@ -2177,36 +2205,469 @@
         }
       }
 
-      els.uploadBtn.addEventListener('click', async () => {
-        const picked = els.file.files
-        if (!picked || picked.length === 0) {
-          setStatus('请先选择文件（PDF / DOCX / XLSX）', true)
+      function clearUploadInputs() {
+        if (els.file) els.file.value = ''
+        if (els.folder) els.folder.value = ''
+      }
+
+      function setUploadBusy(busy) {
+        const on = Boolean(busy)
+        if (els.uploadBtn) els.uploadBtn.disabled = on
+        if (els.uploadFolderBtn) els.uploadFolderBtn.disabled = on
+        els.uploadDropzone?.classList.toggle('is-busy', on)
+      }
+
+      function uploadFolderOptions() {
+        const paths = folderPathMap(allFolders)
+        const sorted = [...allFolders].sort((a, b) => {
+          const pa = paths.get(a.id) || a.name || ''
+          const pb = paths.get(b.id) || b.name || ''
+          return pa.localeCompare(pb, 'zh')
+        })
+        return [
+          { id: null, label: '未分类' },
+          ...sorted.map((f) => ({
+            id: f.id,
+            label: paths.get(f.id) || f.name || f.id,
+          })),
+        ]
+      }
+
+      function folderTreePreview(folderPaths) {
+        if (!folderPaths.length) return ''
+        const shown = folderPaths.slice(0, 6)
+        const more = folderPaths.length > shown.length ? ` 等 ${folderPaths.length} 个目录` : ''
+        return `将创建目录：${shown.join('、')}${more}`
+      }
+
+      async function confirmUploadAnalysis(analysis, preferredFolderId) {
+        const fallback = selectedFolder()?.id || null
+        const preferred =
+          preferredFolderId === undefined ? fallback : preferredFolderId
+        const treeHint =
+          analysis.mode === 'tree'
+            ? [
+                folderTreePreview(analysis.folderPaths),
+                '中断后已成功项会保留；可删除导入根目录清理半成品。',
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : ''
+
+        return openUploadConfirmSheet({
+          analysis,
+          existingFiles: allFiles,
+          folders: allFolders,
+          title: analysis.mode === 'tree' ? '确认导入文件夹' : '确认上传',
+          lead:
+            analysis.mode === 'tree'
+              ? '请为每个文件选择处置；同名已存在时默认跳过'
+              : '请为每个文件选择处置方式；同名已存在时默认跳过',
+          folderSelect: {
+            label: analysis.mode === 'tree' ? '挂到目录下' : '保存到',
+            value: preferred,
+            options: uploadFolderOptions(),
+          },
+          hint: treeHint,
+          confirmLabel: analysis.mode === 'tree' ? '导入' : '开始',
+        })
+      }
+
+      function folderPathsForItems(items) {
+        const pathSet = new Set()
+        const paths = []
+        for (const p of items) {
+          for (let i = 1; i <= p.segments.length; i += 1) {
+            const key = p.segments.slice(0, i).join('/')
+            if (!pathSet.has(key)) {
+              pathSet.add(key)
+              paths.push(key)
+            }
+          }
+        }
+        paths.sort(
+          (a, b) =>
+            a.split('/').length - b.split('/').length || a.localeCompare(b, 'zh'),
+        )
+        return paths
+      }
+
+      let uploadInFlight = false
+
+      async function uploadSelectedFiles(fileList, { confirm = true, folderId: preferredFolderId } = {}) {
+        if (uploadInFlight) {
+          setStatus('已有上传进行中，请稍候', true)
           return
         }
-        els.uploadBtn.disabled = true
-        setStatus(`上传中…（${picked.length} 个）`)
-        try {
-          const folder = selectedFolder()
-          const { files: saved, errors } = await uploadPdfs(picked, {
-            folderId: folder?.id || null,
-          })
-          els.file.value = ''
-          if (errors.length) {
-            const sample = errors
-              .slice(0, 3)
-              .map((e) => `${e.name}：${uploadErrorMessage(e.error)}`)
-              .join('；')
-            const more = errors.length > 3 ? ` 等 ${errors.length} 个未通过` : ''
-            setStatus(`已保存 ${saved.length} 个；部分失败 — ${sample}${more}`, true)
-          } else {
-            setStatus(`已保存 ${saved.length} 个文件`)
+        const analysis = analyzeUploadSelection(fileList)
+        const hardLimits = analysis.limitErrors.filter((c) => c !== 'no_files')
+        if (hardLimits.length) {
+          setStatus(folderImportLimitMessage(hardLimits[0], analysis), true)
+          clearUploadInputs()
+          return
+        }
+        if (!analysis.items.length && !analysis.skipped.length) {
+          setStatus(folderImportLimitMessage('no_files', analysis), true)
+          clearUploadInputs()
+          return
+        }
+        const ws = getCachedWorkspace(getCurrentWorkspaceId())
+        if (!workspaceHasWrite(ws)) {
+          setStatus('当前工作区不可上传', true)
+          clearUploadInputs()
+          return
+        }
+        let folderId =
+          preferredFolderId !== undefined
+            ? preferredFolderId
+            : selectedFolder()?.id || null
+
+        /** @type {{ folderId: string|null, dispositions: Record<string,string>, rows: any[] }} */
+        let decision
+        if (confirm) {
+          const result = await confirmUploadAnalysis(analysis, folderId)
+          if (!result) {
+            clearUploadInputs()
+            setStatus('已取消上传')
+            return
           }
+          decision = result
+          folderId = result.folderId ?? null
+        } else {
+          decision = {
+            folderId,
+            dispositions: Object.fromEntries(
+              (analysis.items || []).map((item) => [`item:${item.rel}`, 'upload']),
+            ),
+            rows: [],
+          }
+        }
+
+        const uploadItems = []
+        const convertItems = []
+        let skippedCount = analysis.skipped.length
+        for (const item of analysis.items || []) {
+          const key = `item:${item.rel}`
+          const d = decision.dispositions[key] || 'upload'
+          if (d === 'upload') uploadItems.push(item)
+          else if (d === 'to_pdf') convertItems.push(item)
+          else skippedCount += 1
+        }
+        if (!uploadItems.length && !convertItems.length) {
+          clearUploadInputs()
+          setStatus('未选择任何要导入的文件', true)
+          return
+        }
+
+        uploadInFlight = true
+        setUploadBusy(true)
+        const workTotal = uploadItems.length + convertItems.length
+        const task = createUploadTask({
+          title: analysis.mode === 'tree' ? '导入文件夹' : '上传文件',
+          total: workTotal,
+          host: document.getElementById('uploadTaskDock'),
+          collapsed: true,
+        })
+        let progressDone = 0
+        function bumpProgress(detail) {
+          progressDone = Math.min(workTotal, progressDone + 1)
+          task.setProgress({ done: progressDone, total: workTotal, detail })
+        }
+
+        try {
+          /** @type {object[]} */
+          const saved = []
+          /** @type {Array<{ name: string, error: string }>} */
+          const failed = []
+          /** @type {Record<string, string>} */
+          let pathToId = {}
+          /** @type {object[]} */
+          let folderBag = [...allFolders]
+          let importRootIds = []
+
+          const activeForDirs = [...uploadItems, ...convertItems]
+          const mkdirAnalysis = {
+            ...analysis,
+            items: uploadItems,
+            skipped: analysis.skipped,
+            folderPaths: folderPathsForItems(activeForDirs),
+            roots: [...new Set(activeForDirs.map((p) => p.segments[0]).filter(Boolean))],
+          }
+
+          if (analysis.mode === 'tree' || uploadItems.some((i) => i.segments.length)) {
+            task.log(`准备导入 ${workTotal} 个文件`)
+            const result = await importFolderTree(mkdirAnalysis, {
+              parentFolderId: folderId,
+              existingFolders: folderBag,
+              onProgress: (info) => {
+                if (info.phase === 'mkdir' && info.path) {
+                  task.log(`创建目录 ${info.path}`)
+                } else if (info.phase === 'upload') {
+                  const d = Number(info.done) || 0
+                  progressDone = Math.min(uploadItems.length, d)
+                  task.setProgress({
+                    done: progressDone,
+                    total: workTotal,
+                    detail: `上传中… ${progressDone}/${uploadItems.length}`,
+                  })
+                }
+              },
+            })
+            saved.push(...(result.saved || []))
+            failed.push(...(result.failed || []))
+            pathToId = result.pathToId || {}
+            folderBag = result.folders || folderBag
+            importRootIds = result.importRootIds || []
+            progressDone = uploadItems.length
+            task.setProgress({ done: progressDone, total: workTotal })
+          } else if (uploadItems.length) {
+            task.log(`上传 ${uploadItems.length} 个文件`)
+            const picked = uploadItems.map((p) => p.file)
+            const { files, errors } = await uploadPdfs(picked, { folderId })
+            saved.push(...(files || []))
+            for (const err of errors || []) {
+              failed.push({
+                name: err.name || 'file',
+                error: err.error || 'upload_failed',
+              })
+            }
+            progressDone = uploadItems.length
+            task.setProgress({
+              done: progressDone,
+              total: workTotal,
+              detail: `已上传 ${saved.length} 个`,
+            })
+          }
+
+          for (let i = 0; i < convertItems.length; i += 1) {
+            const item = convertItems[i]
+            const targetFolderId =
+              item.segments.length > 0
+                ? pathToId[item.segments.join('/')] ?? folderId
+                : folderId
+            const label = item.baseName || item.file?.name || 'file'
+            task.setProgress({
+              done: progressDone,
+              total: workTotal,
+              detail: `转为 PDF… ${i + 1}/${convertItems.length} · ${label}`,
+            })
+            try {
+              const file = await convertDocxUpload(item.file, {
+                folderId: targetFolderId,
+              })
+              if (file) saved.push(file)
+              bumpProgress(`已转换 ${label}`)
+            } catch (e) {
+              const errMsg = String(e?.message || e || 'convert_failed')
+              failed.push({ name: label, error: errMsg })
+              bumpProgress(`${label} 转换失败`)
+              task.log(`${label}：${errMsg}`, 'error')
+            }
+          }
+
+          clearUploadInputs()
+          const parts = [`已保存 ${saved.length} 个文件`]
+          if (skippedCount) parts.push(`跳过 ${skippedCount}`)
+          if (failed.length) parts.push(`失败 ${failed.length}`)
+          if (failed.length && importRootIds[0]) {
+            parts.push('可删除导入根目录清理半成品')
+          }
+          const summary = parts.join(' · ')
+          const errorDetails = failed.map((e) => {
+            const raw = String(e.error || '')
+            const mapped = uploadErrorMessage(raw)
+            const detail =
+              /[\u4e00-\u9fff]/.test(raw) && raw.length > 4 ? raw : mapped || raw
+            return { name: e.name, error: detail }
+          })
+          task.complete({ summary, errors: errorDetails })
+          setStatus(summary, failed.length > 0)
+          if (importRootIds[0]) selected = importRootIds[0]
+          else if (folderId) selected = folderId
+          else if (selected !== 'all' && selected !== 'trash') selected = 'unfiled'
           await refresh()
         } catch (e) {
-          setStatus(String(e.message || e), true)
+          const msg = folderErrorMessage(e) || String(e.message || e)
+          task.fail(msg)
+          setStatus(msg, true)
         } finally {
-          els.uploadBtn.disabled = false
+          uploadInFlight = false
+          setUploadBusy(false)
         }
+      }
+
+      if (els.uploadFolderBtn) {
+        if (!supportsDirectoryUpload()) {
+          els.uploadFolderBtn.hidden = true
+          if (els.uploadHint) {
+            els.uploadHint.textContent =
+              '支持 PDF / DOCX / XLSX。多文件单次最多 20 个；当前浏览器不支持选择文件夹，仍可拖入带相对路径的文件夹（若浏览器提供）。确认后再上传。'
+          }
+        }
+      }
+
+      function isFileDrag(e) {
+        const types = e.dataTransfer?.types
+        if (!types) return false
+        return [...types].includes('Files')
+      }
+
+      function canAcceptFileUpload() {
+        return (
+          adminSection === 'files' &&
+          !isTrashView() &&
+          workspaceHasWrite(getCachedWorkspace(getCurrentWorkspaceId()))
+        )
+      }
+
+      /** @type {HTMLElement | null} */
+      let activeTreeFileDrop = null
+
+      function clearTreeFileDropHighlight() {
+        if (activeTreeFileDrop) {
+          activeTreeFileDrop.classList.remove('is-tree-drop-target', 'is-file-upload-target')
+          activeTreeFileDrop.removeAttribute('data-upload-hint')
+          activeTreeFileDrop = null
+        }
+        for (const el of document.querySelectorAll('.is-file-upload-target')) {
+          el.classList.remove('is-tree-drop-target', 'is-file-upload-target')
+          el.removeAttribute('data-upload-hint')
+        }
+      }
+
+      function parseTreeUploadTarget(el) {
+        if (!canAcceptFileUpload()) return undefined
+        const zone = el?.closest?.('[data-tree-drop]')
+        if (!zone || !els.treeRoot?.contains(zone) || zone.closest('.tree-trash')) {
+          return undefined
+        }
+        const raw = zone.getAttribute('data-tree-drop')
+        if (!raw) return undefined
+        return {
+          zone,
+          folderId: raw === 'unfiled' ? null : raw,
+        }
+      }
+
+      function setTreeFileDropHighlight(zone) {
+        if (zone === activeTreeFileDrop) return
+        clearTreeFileDropHighlight()
+        if (!zone) return
+        activeTreeFileDrop = zone
+        zone.classList.add('is-tree-drop-target', 'is-file-upload-target')
+        zone.setAttribute('data-upload-hint', '松开以上传')
+      }
+
+      function setDropzoneActive(on) {
+        els.uploadDropzone?.classList.toggle('is-dragover', Boolean(on))
+        document.body.classList.toggle('is-file-dragging', Boolean(on) || Boolean(activeTreeFileDrop))
+      }
+
+      let dragDepth = 0
+      window.addEventListener('dragenter', (e) => {
+        if (!isFileDrag(e)) return
+        e.preventDefault()
+        dragDepth += 1
+        if (canAcceptFileUpload()) {
+          document.body.classList.add('is-file-dragging')
+        }
+      })
+      window.addEventListener('dragover', (e) => {
+        if (!isFileDrag(e)) return
+        e.preventDefault()
+        const accept = canAcceptFileUpload()
+        e.dataTransfer.dropEffect = accept ? 'copy' : 'none'
+        if (!accept) {
+          clearTreeFileDropHighlight()
+          setDropzoneActive(false)
+          return
+        }
+        const hit = parseTreeUploadTarget(e.target)
+        if (hit) {
+          setTreeFileDropHighlight(hit.zone)
+          els.uploadDropzone?.classList.remove('is-dragover')
+          document.body.classList.add('is-file-dragging')
+        } else {
+          clearTreeFileDropHighlight()
+          setDropzoneActive(true)
+        }
+      })
+      window.addEventListener('dragleave', (e) => {
+        if (!isFileDrag(e)) return
+        dragDepth = Math.max(0, dragDepth - 1)
+        if (dragDepth === 0) {
+          clearTreeFileDropHighlight()
+          setDropzoneActive(false)
+          document.body.classList.remove('is-file-dragging')
+        }
+      })
+      function handleExternalFileDrop(e) {
+        if (!isFileDrag(e)) return false
+        e.preventDefault()
+        e.stopPropagation()
+        const hit = parseTreeUploadTarget(e.target)
+        dragDepth = 0
+        clearTreeFileDropHighlight()
+        setDropzoneActive(false)
+        document.body.classList.remove('is-file-dragging')
+        if (!canAcceptFileUpload()) return true
+        const dt = e.dataTransfer
+        ;(async () => {
+          const files = await collectFilesFromDataTransfer(dt)
+          if (!files.length) {
+            setStatus(
+              '未能读取拖入内容；若是文件夹，请改用「选择文件夹」',
+              true,
+            )
+            return
+          }
+          if (hit) {
+            uploadSelectedFiles(files, { confirm: true, folderId: hit.folderId })
+          } else {
+            uploadSelectedFiles(files, { confirm: true })
+          }
+        })().catch((err) => {
+          setStatus(String(err?.message || err || '读取拖入文件失败'), true)
+        })
+        return true
+      }
+
+      els.treeRoot?.addEventListener(
+        'drop',
+        (e) => {
+          handleExternalFileDrop(e)
+        },
+        true,
+      )
+      window.addEventListener('drop', (e) => {
+        handleExternalFileDrop(e)
+      })
+
+      els.uploadDropzone?.addEventListener('click', (e) => {
+        if (e.target.closest('#uploadBtn, #uploadFolderBtn')) return
+        els.file.click()
+      })
+      els.uploadDropzone?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          els.file.click()
+        }
+      })
+      els.uploadBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        els.file.click()
+      })
+      els.uploadFolderBtn?.addEventListener('click', (e) => {
+        e.stopPropagation()
+        els.folder?.click()
+      })
+      els.file.addEventListener('change', async () => {
+        if (!els.file.files?.length) return
+        await uploadSelectedFiles(els.file.files)
+      })
+      els.folder?.addEventListener('change', async () => {
+        if (!els.folder.files?.length) return
+        await uploadSelectedFiles(els.folder.files)
       })
 
       els.filesPaneScroll()?.addEventListener('click', (e) => {

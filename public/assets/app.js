@@ -1168,19 +1168,208 @@ function ensureWorkspaceSwitcherChrome(host) {
   }
 }
 
-/** Transient status line — clears itself so it does not compete for attention. */
-export function flashStatus(el, text, isError = false, ms = 3200) {
+/**
+ * Collapsible upload/import task card (progress + log). Fixed dock; one active task.
+ * @param {{
+ *   title?: string,
+ *   total?: number,
+ *   host?: HTMLElement | null,
+ *   collapsed?: boolean,
+ * }} [opts]
+ */
+export function createUploadTask(opts = {}) {
+  const host =
+    opts.host ||
+    document.getElementById('uploadTaskDock') ||
+    (() => {
+      const el = document.createElement('div')
+      el.className = 'upload-task-dock'
+      el.id = 'uploadTaskDock'
+      document.body.appendChild(el)
+      return el
+    })()
+
+  host.hidden = false
+  host.replaceChildren()
+
+  const card = document.createElement('div')
+  card.className = 'upload-task'
+  card.dataset.state = 'running'
+
+  const head = document.createElement('div')
+  head.className = 'upload-task-head'
+
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.className = 'upload-task-toggle'
+  const collapsed0 = opts.collapsed !== false
+  toggle.setAttribute('aria-expanded', collapsed0 ? 'false' : 'true')
+
+  const titleEl = document.createElement('span')
+  titleEl.className = 'upload-task-title'
+  titleEl.textContent = opts.title || '上传任务'
+
+  const metaEl = document.createElement('span')
+  metaEl.className = 'upload-task-meta'
+  metaEl.textContent = '准备中'
+
+  const chevron = document.createElement('span')
+  chevron.className = 'upload-task-chevron'
+  chevron.setAttribute('aria-hidden', 'true')
+  chevron.textContent = collapsed0 ? '▸' : '▾'
+
+  toggle.append(titleEl, metaEl, chevron)
+
+  const dismissBtn = document.createElement('button')
+  dismissBtn.type = 'button'
+  dismissBtn.className = 'upload-task-dismiss btn btn-ghost btn-compact'
+  dismissBtn.textContent = '关闭'
+  dismissBtn.hidden = true
+  dismissBtn.setAttribute('aria-label', '关闭任务')
+
+  head.append(toggle, dismissBtn)
+
+  const track = document.createElement('div')
+  track.className = 'upload-task-track'
+  const fill = document.createElement('div')
+  fill.className = 'upload-task-fill'
+  track.appendChild(fill)
+
+  const body = document.createElement('div')
+  body.className = 'upload-task-body'
+  body.hidden = collapsed0
+
+  const detailEl = document.createElement('p')
+  detailEl.className = 'upload-task-detail'
+  detailEl.textContent = '等待开始…'
+
+  const logEl = document.createElement('ul')
+  logEl.className = 'upload-task-log'
+
+  body.append(detailEl, logEl)
+  card.append(head, track, body)
+  host.appendChild(card)
+
+  let total = Math.max(0, Number(opts.total) || 0)
+  let done = 0
+  let collapsed = collapsed0
+  const logLines = []
+
+  function setCollapsed(next) {
+    collapsed = Boolean(next)
+    body.hidden = collapsed
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
+    chevron.textContent = collapsed ? '▸' : '▾'
+  }
+
+  toggle.addEventListener('click', () => setCollapsed(!collapsed))
+  dismissBtn.addEventListener('click', () => {
+    host.hidden = true
+    host.replaceChildren()
+  })
+
+  function renderProgress() {
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+    fill.style.width = `${pct}%`
+    metaEl.textContent =
+      card.dataset.state === 'running'
+        ? total > 0
+          ? `${done}/${total}`
+          : '进行中'
+        : card.dataset.state === 'error'
+          ? '有失败'
+          : '已完成'
+  }
+
+  function pushLog(line, kind = '') {
+    const text = String(line || '').trim()
+    if (!text) return
+    logLines.push(text)
+    const li = document.createElement('li')
+    if (kind) li.className = `is-${kind}`
+    li.textContent = text
+    logEl.appendChild(li)
+    logEl.scrollTop = logEl.scrollHeight
+  }
+
+  return {
+    setTitle(title) {
+      titleEl.textContent = title || '上传任务'
+    },
+    setTotal(n) {
+      total = Math.max(0, Number(n) || 0)
+      renderProgress()
+    },
+    setProgress({ done: d, total: t, detail } = {}) {
+      if (t != null) total = Math.max(0, Number(t) || 0)
+      if (d != null) done = Math.max(0, Number(d) || 0)
+      if (detail) {
+        detailEl.textContent = detail
+        pushLog(detail)
+      }
+      renderProgress()
+    },
+    log(line, kind) {
+      pushLog(line, kind)
+      if (line) detailEl.textContent = String(line)
+    },
+    expand() {
+      setCollapsed(false)
+    },
+    collapse() {
+      setCollapsed(true)
+    },
+    complete({ summary, errors } = {}) {
+      const errList = Array.isArray(errors) ? errors : []
+      card.dataset.state = errList.length ? 'error' : 'done'
+      done = total > 0 ? total : done
+      renderProgress()
+      if (summary) {
+        detailEl.textContent = summary
+        pushLog(summary, errList.length ? 'error' : 'ok')
+      }
+      for (const err of errList.slice(0, 20)) {
+        const name = err?.name || 'file'
+        const msg = err?.error || err?.message || String(err)
+        pushLog(`${name}：${msg}`, 'error')
+      }
+      if (errList.length) setCollapsed(false)
+      dismissBtn.hidden = false
+    },
+    fail(message) {
+      card.dataset.state = 'error'
+      renderProgress()
+      const msg = String(message || '任务失败')
+      detailEl.textContent = msg
+      pushLog(msg, 'error')
+      setCollapsed(false)
+      dismissBtn.hidden = false
+    },
+  }
+}
+
+/**
+ * Transient status line — clears itself so it does not compete for attention.
+ * Errors stay longer (and scale with length) so upload/convert messages can be read.
+ */
+export function flashStatus(el, text, isError = false, ms) {
   if (!el) return
   el.textContent = text || ''
   el.classList.toggle('is-error', !!isError)
   const token = String(Date.now())
   el.dataset.flashToken = token
   if (!text) return
+  const len = String(text).length
+  const duration =
+    ms ??
+    (isError
+      ? Math.min(24000, Math.max(10000, 6000 + len * 60))
+      : Math.min(6000, Math.max(2800, 2000 + len * 40)))
   window.setTimeout(() => {
     if (el.dataset.flashToken !== token) return
     el.textContent = ''
     el.classList.remove('is-error')
-  }, ms)
+  }, duration)
 }
 
 /**
@@ -1358,6 +1547,439 @@ export function formatSize(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
+export const FOLDER_IMPORT = {
+  maxFiles: 200,
+  maxTotalBytes: 500 * 1024 * 1024,
+  maxDepth: 8,
+  batchSize: 20,
+}
+
+export function supportsDirectoryUpload() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  return 'webkitdirectory' in input || 'directory' in input
+}
+
+/** Accept PDF / DOCX / XLSX (extension first, same as server classifyUpload). */
+export function isUploadableOfficeFile(file) {
+  const name = String(file?.name || '').toLowerCase()
+  if (name.endsWith('.pdf') || name.endsWith('.docx') || name.endsWith('.xlsx')) return true
+  // Already a clear modern extension? Never fall through to MIME-only accept of other names.
+  if (/\.(docx?|xlsx?|pdf)$/i.test(name)) return false
+  const mime = String(file?.type || '').toLowerCase()
+  return (
+    mime === 'application/pdf' ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  )
+}
+
+/**
+ * Legacy .doc / .xls — not stored as-is; confirm sheet offers 转为 PDF only.
+ * Modern .docx / .xlsx win even if the browser stamps a stale OLE MIME.
+ */
+export function isLegacyOfficeFile(file) {
+  const name = String(file?.name || '').toLowerCase()
+  if (name.endsWith('.pdf') || name.endsWith('.docx') || name.endsWith('.xlsx')) return false
+  if (name.endsWith('.doc') || name.endsWith('.xls')) return true
+  if (/\.(docx?|xlsx?|pdf)$/i.test(name)) return false
+  const mime = String(file?.type || '').toLowerCase()
+  return mime === 'application/msword' || mime === 'application/vnd.ms-excel'
+}
+
+/** Legacy files that can be imported only via server PDF conversion. */
+export function isPdfOnlyConvertibleFile(file) {
+  return isLegacyOfficeFile(file)
+}
+
+/**
+ * Expand a drag-drop DataTransfer into File[] (including directory trees).
+ * Falls back to `dataTransfer.files` when entry APIs are unavailable.
+ * @param {DataTransfer | null | undefined} dataTransfer
+ * @returns {Promise<File[]>}
+ */
+export async function collectFilesFromDataTransfer(dataTransfer) {
+  if (!dataTransfer) return []
+  const items = dataTransfer.items
+  if (items && items.length) {
+    /** @type {Array<FileSystemEntry | File>} */
+    const roots = []
+    let sawEntryApi = false
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]
+      if (!item || item.kind !== 'file') continue
+      const entry =
+        typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
+      if (entry) {
+        sawEntryApi = true
+        roots.push(entry)
+      } else {
+        const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null
+        if (file) roots.push(file)
+      }
+    }
+    if (sawEntryApi || roots.length) {
+      /** @type {File[]} */
+      const out = []
+      for (const root of roots) {
+        if (root instanceof File) {
+          out.push(root)
+          continue
+        }
+        await readFileSystemEntry(root, '', out)
+      }
+      if (out.length) return out
+    }
+  }
+  return [...(dataTransfer.files || [])]
+}
+
+/**
+ * @param {FileSystemEntry} entry
+ * @param {string} pathPrefix parent path without trailing slash
+ * @param {File[]} out
+ */
+async function readFileSystemEntry(entry, pathPrefix, out) {
+  if (!entry) return
+  const entryName = String(entry.name || '')
+  if (isIgnoredUploadPath(entryName)) return
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => {
+      entry.file(resolve, reject)
+    })
+    const rel = pathPrefix ? `${pathPrefix}/${file.name}` : file.name
+    if (isIgnoredUploadPath(rel)) return
+    try {
+      Object.defineProperty(file, 'webkitRelativePath', {
+        configurable: true,
+        value: rel,
+      })
+    } catch {
+      /* some browsers freeze the property; analyze still has file.name */
+    }
+    out.push(file)
+    return
+  }
+  if (!entry.isDirectory) return
+  const dirPath = pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name
+  if (isIgnoredUploadPath(dirPath)) return
+  const reader = entry.createReader()
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => {
+      reader.readEntries(resolve, reject)
+    })
+    if (!batch.length) break
+    for (const child of batch) {
+      await readFileSystemEntry(child, dirPath, out)
+    }
+  }
+}
+
+/** Mirror server `sanitizeDisplayName` for folder segment checks before create. */
+export function sanitizeFolderName(input) {
+  let name = String(input || '')
+    .replace(/[/\\]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+  if (name === '.' || name === '..') name = ''
+  if (name.length > 200) name = name.slice(0, 200).trim()
+  return name
+}
+
+export function fileRelativePath(file) {
+  const raw = String(file?.webkitRelativePath || '').trim()
+  if (raw) return raw.replace(/\\/g, '/')
+  return String(file?.name || '').replace(/\\/g, '/')
+}
+
+/**
+ * Silently ignore OS junk / hidden paths (macOS `._*`, `.DS_Store`, `__MACOSX`, etc.).
+ * @param {string} rel
+ */
+export function isIgnoredUploadPath(rel) {
+  const parts = String(rel || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+  if (!parts.length) return true
+  return parts.some(
+    (p) => p.startsWith('.') || p === '__MACOSX' || /^Thumbs\.db$/i.test(p) || /^desktop\.ini$/i.test(p),
+  )
+}
+
+/**
+ * @param {string} rel
+ * @returns {{ segments: string[], baseName: string, depth: number } | { error: string }}
+ */
+export function splitRelativePath(rel) {
+  const normalized = String(rel || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\/+/g, '/')
+  if (!normalized || normalized.includes('\0')) return { error: 'invalid_path' }
+  if (/^[a-zA-Z]:/.test(normalized)) return { error: 'invalid_path' }
+  const parts = normalized.split('/').filter(Boolean)
+  if (parts.length === 0) return { error: 'invalid_path' }
+  if (parts.some((p) => p === '.' || p === '..')) return { error: 'invalid_path' }
+  const baseName = sanitizeFolderName(parts[parts.length - 1])
+  if (!baseName) return { error: 'invalid_path' }
+  const segments = []
+  for (const part of parts.slice(0, -1)) {
+    const name = sanitizeFolderName(part)
+    if (!name) return { error: 'invalid_path' }
+    segments.push(name)
+  }
+  return { segments, baseName, depth: segments.length }
+}
+
+/**
+ * Classify a FileList as flat multi-file or tree (folder) import.
+ * @param {FileList | File[] | null | undefined} fileList
+ */
+export function analyzeUploadSelection(fileList) {
+  const files = [...(fileList || [])]
+  /** @type {Array<{ name: string, reason: string, rel: string }>} */
+  const skipped = []
+  /** @type {Array<{ file: File, segments: string[], baseName: string, depth: number, rel: string }>} */
+  const items = []
+  let treeMode = false
+
+  for (const file of files) {
+    const relRaw = fileRelativePath(file)
+    if (isIgnoredUploadPath(relRaw) || isIgnoredUploadPath(file?.name || '')) continue
+    if (relRaw.includes('/')) treeMode = true
+  }
+
+  for (const file of files) {
+    const relRaw = fileRelativePath(file)
+    // Drop macOS AppleDouble / .DS_Store / __MACOSX without listing as skipped.
+    if (isIgnoredUploadPath(relRaw) || isIgnoredUploadPath(file?.name || '')) continue
+    const hasDirs = relRaw.includes('/')
+    const pdfOnly = isPdfOnlyConvertibleFile(file)
+    // Extension / modern formats first — never let stale OLE MIME win over .xlsx/.docx.
+    if (isUploadableOfficeFile(file) || pdfOnly) {
+      /* keep — .doc/.xls import as PDF-only rows */
+    } else {
+      skipped.push({ name: file.name || relRaw, reason: 'unsupported_type', rel: relRaw })
+      continue
+    }
+    const split = splitRelativePath(hasDirs || treeMode ? relRaw : file.name || relRaw)
+    if ('error' in split) {
+      skipped.push({ name: file.name || relRaw, reason: split.error, rel: relRaw })
+      continue
+    }
+    const segments = hasDirs ? split.segments : []
+    items.push({
+      file,
+      segments,
+      baseName: split.baseName,
+      depth: segments.length,
+      rel: segments.length ? `${segments.join('/')}/${split.baseName}` : split.baseName,
+      pdfOnly,
+    })
+  }
+
+  const totalBytes = items.reduce((sum, p) => sum + (Number(p.file.size) || 0), 0)
+  const maxDepth = items.reduce((m, p) => Math.max(m, p.depth), 0)
+  /** @type {string[]} */
+  const folderPaths = []
+  const pathSet = new Set()
+  for (const p of items) {
+    for (let i = 1; i <= p.segments.length; i += 1) {
+      const key = p.segments.slice(0, i).join('/')
+      if (!pathSet.has(key)) {
+        pathSet.add(key)
+        folderPaths.push(key)
+      }
+    }
+  }
+  folderPaths.sort((a, b) => {
+    const da = a.split('/').length
+    const db = b.split('/').length
+    return da - db || a.localeCompare(b, 'zh')
+  })
+  const roots = [...new Set(items.map((p) => p.segments[0]).filter(Boolean))]
+
+  /** @type {string[]} */
+  const limitErrors = []
+  if (items.length === 0) limitErrors.push('no_files')
+  if (treeMode) {
+    if (items.length > FOLDER_IMPORT.maxFiles) limitErrors.push('too_many_files')
+    if (totalBytes > FOLDER_IMPORT.maxTotalBytes) limitErrors.push('too_large')
+    if (maxDepth > FOLDER_IMPORT.maxDepth) limitErrors.push('too_deep')
+  } else if (items.length > FOLDER_IMPORT.batchSize) {
+    limitErrors.push('too_many_flat')
+  }
+
+  return {
+    mode: treeMode ? 'tree' : 'flat',
+    items,
+    skipped,
+    totalBytes,
+    maxDepth,
+    folderPaths,
+    roots,
+    limitErrors,
+  }
+}
+
+/**
+ * @param {string} code
+ * @param {ReturnType<typeof analyzeUploadSelection> | null} [analysis]
+ */
+export function folderImportLimitMessage(code, analysis = null) {
+  switch (code) {
+    case 'no_files': {
+      const skipped = analysis?.skipped || []
+      if (!skipped.length) {
+        return '没有可上传的 PDF / DOCX / XLSX；若拖入的是文件夹，请改用「选择文件夹」'
+      }
+      const legacy = skipped.filter((s) => s.reason === 'legacy_format').length
+      const other = skipped.length - legacy
+      if (legacy && !other) {
+        return `没有可导入的文件（旧格式请使用「转为 PDF」）`
+      }
+      if (legacy && other) {
+        return `没有可导入的文件（已跳过 ${legacy} 个旧格式提示项、${other} 个其它类型）`
+      }
+      return `没有可上传的 PDF / DOCX / XLSX（已跳过 ${other} 个其它类型）`
+    }
+    case 'too_many_files':
+      return `文件夹导入单次最多 ${FOLDER_IMPORT.maxFiles} 个文件`
+    case 'too_large':
+      return `文件夹导入总大小不能超过 ${formatSize(FOLDER_IMPORT.maxTotalBytes)}`
+    case 'too_deep':
+      return `目录深度不能超过 ${FOLDER_IMPORT.maxDepth} 层`
+    case 'too_many_flat':
+      return `单次最多上传 ${FOLDER_IMPORT.batchSize} 个文件；如需更多请选择文件夹导入`
+    default:
+      return '无法开始上传'
+  }
+}
+
+/**
+ * Create missing folders along relative paths (reuse same-name siblings), then
+ * batch-upload documents. Best-effort: partial success is kept.
+ * @param {ReturnType<typeof analyzeUploadSelection>} analysis
+ * @param {{
+ *   parentFolderId?: string | null,
+ *   existingFolders?: object[],
+ *   workspaceId?: string,
+ *   onProgress?: (info: { phase: string, done?: number, total?: number, path?: string }) => void,
+ * }} [opts]
+ */
+export async function importFolderTree(analysis, opts = {}) {
+  const parentFolderId =
+    opts.parentFolderId === undefined ? null : opts.parentFolderId
+  /** @type {object[]} */
+  const folders = [...(opts.existingFolders || [])]
+  const onProgress = opts.onProgress
+  /** @type {Map<string, string>} */
+  const pathToId = new Map()
+
+  function findChild(parentId, name) {
+    return folders.find(
+      (f) =>
+        (f.parentId ?? null) === (parentId ?? null) &&
+        f.name === name &&
+        !f.deletedAt,
+    )
+  }
+
+  async function ensurePath(segments) {
+    let parentId = parentFolderId
+    const acc = []
+    for (const name of segments) {
+      acc.push(name)
+      const key = acc.join('/')
+      if (pathToId.has(key)) {
+        parentId = pathToId.get(key)
+        continue
+      }
+      const existing = findChild(parentId, name)
+      if (existing) {
+        pathToId.set(key, existing.id)
+        parentId = existing.id
+        continue
+      }
+      onProgress?.({ phase: 'mkdir', path: key })
+      const created = await createFolder({
+        name,
+        parentId,
+        workspaceId: opts.workspaceId,
+      })
+      folders.push(created)
+      pathToId.set(key, created.id)
+      parentId = created.id
+    }
+    return parentId
+  }
+
+  for (const path of analysis.folderPaths) {
+    await ensurePath(path.split('/').filter(Boolean))
+  }
+
+  const importRootIds = analysis.roots
+    .map((root) => pathToId.get(root))
+    .filter(Boolean)
+
+  /** @type {Map<string, File[]>} */
+  const groups = new Map()
+  for (const item of analysis.items) {
+    const folderId =
+      item.segments.length > 0
+        ? pathToId.get(item.segments.join('/')) ?? null
+        : parentFolderId
+    const key = folderId == null ? '' : String(folderId)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(item.file)
+  }
+
+  /** @type {object[]} */
+  const saved = []
+  /** @type {Array<{ name: string, error: string }>} */
+  const failed = []
+  let done = 0
+  const total = analysis.items.length
+
+  for (const [key, fileList] of groups) {
+    const folderId = key === '' ? null : key
+    for (let i = 0; i < fileList.length; i += FOLDER_IMPORT.batchSize) {
+      const batch = fileList.slice(i, i + FOLDER_IMPORT.batchSize)
+      onProgress?.({ phase: 'upload', done, total })
+      try {
+        const result = await uploadPdfs(batch, {
+          folderId,
+          workspaceId: opts.workspaceId,
+        })
+        saved.push(...(result.files || []))
+        for (const err of result.errors || []) {
+          failed.push({
+            name: err.name || 'file',
+            error: err.error || 'upload_failed',
+          })
+        }
+      } catch (e) {
+        const msg = String(e?.message || e || 'upload_failed')
+        for (const f of batch) {
+          failed.push({ name: f.name, error: msg })
+        }
+      }
+      done += batch.length
+      onProgress?.({ phase: 'upload', done, total })
+    }
+  }
+
+  return {
+    saved,
+    failed,
+    skipped: analysis.skipped,
+    importRootIds,
+    folders,
+    pathToId: Object.fromEntries(pathToId),
+  }
+}
+
 /**
  * @param {{ includeHidden?: boolean, q?: string, folderId?: string|null, trash?: boolean|'all', workspaceId?: string }} [opts]
  */
@@ -1474,11 +2096,18 @@ export async function getFile(id) {
 export function uploadErrorMessage(code) {
   switch (String(code || '')) {
     case 'legacy_format':
-      return '旧格式（.doc / .xls）不支持，请另存为 .docx / .xlsx'
+      return '旧格式请使用「转为 PDF」入库（不支持存原件）'
     case 'unsupported_type':
-      return '仅支持 PDF / DOCX / XLSX'
+      return '仅支持 PDF / DOCX / XLSX；旧版 .doc / .xls 请转为 PDF'
     case 'pdf_only':
-      return '仅支持 PDF / DOCX / XLSX'
+      return '仅支持 PDF / DOCX / XLSX；旧版 .doc / .xls 请转为 PDF'
+    case 'not_docx':
+    case 'not_convertible':
+      return '无法转换为 PDF'
+    case 'legacy_parse_failed':
+      return '该旧版文件无法解析，请另存为 .docx / .xlsx 后再上传'
+    case 'convert_failed':
+      return '转为 PDF 失败'
     case 'file_required':
       return '请先选择文件'
     case 'folder_not_found':
@@ -1529,6 +2158,24 @@ export async function uploadPdfs(files, opts = {}) {
 export async function uploadPdf(file) {
   const { files } = await uploadPdfs([file])
   return files[0]
+}
+
+/**
+ * Convert DOC/DOCX/XLS/XLSX on the server and store the resulting PDF only.
+ * @returns {Promise<object>} saved file record
+ */
+export async function convertDocxUpload(file, opts = {}) {
+  if (!file) throw new Error('file_required')
+  const body = new FormData()
+  body.append('file', file)
+  if (opts.folderId) body.append('folderId', opts.folderId)
+  body.append('workspaceId', opts.workspaceId || getCurrentWorkspaceId())
+  const res = await fetch(apiUrl('/convert-to-pdf'), { method: 'POST', body })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.message || uploadErrorMessage(data.error) || 'convert_failed')
+  }
+  return data.file
 }
 
 export async function patchFile(id, patch) {
@@ -1695,6 +2342,7 @@ export function openConfirmSheet(opts = {}) {
   const confirmLabel = opts.confirmLabel || '确认'
   const cancelLabel = opts.cancelLabel || '取消'
   const danger = Boolean(opts.danger)
+  const folderSelect = opts.folderSelect || null
 
   return new Promise((resolve) => {
     const existing = document.getElementById('confirmSheet')
@@ -1760,6 +2408,36 @@ export function openConfirmSheet(opts = {}) {
       body.appendChild(list)
     }
 
+    /** @type {HTMLSelectElement | null} */
+    let folderSelectEl = null
+    if (folderSelect && Array.isArray(folderSelect.options)) {
+      const field = document.createElement('label')
+      field.className = 'confirm-folder-field'
+      const fieldLabel = document.createElement('span')
+      fieldLabel.className = 'confirm-highlight-label'
+      fieldLabel.textContent = folderSelect.label || '保存到'
+      folderSelectEl = document.createElement('select')
+      folderSelectEl.className = 'confirm-folder-select'
+      folderSelectEl.setAttribute('aria-label', folderSelect.label || '保存到')
+      const current =
+        folderSelect.value === null || folderSelect.value === undefined
+          ? ''
+          : String(folderSelect.value)
+      for (const opt of folderSelect.options) {
+        const option = document.createElement('option')
+        const id = opt.id == null || opt.id === '' ? '' : String(opt.id)
+        option.value = id
+        option.textContent = opt.label || (id ? id : '未分类')
+        if (id === current) option.selected = true
+        folderSelectEl.appendChild(option)
+      }
+      if (![...folderSelectEl.options].some((o) => o.selected) && folderSelectEl.options.length) {
+        folderSelectEl.options[0].selected = true
+      }
+      field.append(fieldLabel, folderSelectEl)
+      body.appendChild(field)
+    }
+
     if (opts.hint) {
       const hint = document.createElement('p')
       hint.className = 'hint confirm-hint'
@@ -1789,7 +2467,16 @@ export function openConfirmSheet(opts = {}) {
       settled = true
       dialog.close()
       dialog.remove()
-      resolve(ok)
+      if (!ok) {
+        resolve(folderSelect ? null : false)
+        return
+      }
+      if (folderSelect) {
+        const raw = folderSelectEl?.value ?? ''
+        resolve({ folderId: raw ? raw : null })
+        return
+      }
+      resolve(true)
     }
 
     cancelBtn.addEventListener('click', () => finish(false))
@@ -1803,7 +2490,7 @@ export function openConfirmSheet(opts = {}) {
     })
 
     dialog.showModal()
-    confirmBtn.focus()
+    ;(folderSelectEl || confirmBtn).focus()
   })
 }
 
@@ -1819,6 +2506,483 @@ export function confirmFileTreeMove(fileName, targetLabel) {
     hint: '取消则保持原位置不变。',
     confirmLabel: '移动',
     cancelLabel: '取消',
+  })
+}
+
+/** @typedef {'upload' | 'to_pdf' | 'skip'} UploadDisposition */
+
+export function skipReasonLabel(reason) {
+  switch (String(reason || '')) {
+    case 'legacy_format':
+      return '旧格式仅支持转为 PDF'
+    case 'unsupported_type':
+      return '不支持的类型'
+    case 'invalid_path':
+      return '路径无效'
+    case 'duplicate_name':
+      return '目标位置已有同名文件'
+    default:
+      return reason ? String(reason) : '无法上传'
+  }
+}
+
+/** Walk existing folder tree; undefined if a path segment is missing. */
+export function resolveFolderIdBySegments(folders, parentFolderId, segments) {
+  let parentId = parentFolderId === undefined ? null : parentFolderId
+  for (const name of segments || []) {
+    const hit = (folders || []).find(
+      (f) => (f.parentId ?? null) === parentId && f.name === name && !f.deletedAt,
+    )
+    if (!hit) return undefined
+    parentId = hit.id
+  }
+  return parentId
+}
+
+/** Stored name after disposition (转为 PDF → *.pdf). */
+export function outputNameForDisposition(baseName, disposition) {
+  const name = String(baseName || '')
+  if (disposition !== 'to_pdf') return name
+  const stem = name.replace(/\.(docx?|xlsx?)$/i, '')
+  return `${stem || 'document'}.pdf`
+}
+
+export function hasActiveFileNamed(files, folderId, originalName) {
+  const want = String(originalName || '')
+  if (!want) return false
+  const fid = folderId === undefined ? null : folderId
+  return (files || []).some(
+    (f) => !f.deletedAt && (f.folderId ?? null) === fid && f.originalName === want,
+  )
+}
+
+/**
+ * Flatten analyzeUploadSelection into confirm-sheet rows (uploadable + skipped).
+ * @param {ReturnType<typeof analyzeUploadSelection>} analysis
+ */
+export function buildUploadConfirmRows(analysis) {
+  /** @type {Array<{
+   *   key: string,
+   *   label: string,
+   *   size: number,
+   *   kind: string,
+   *   locked: boolean,
+   *   allowUpload: boolean,
+   *   allowToPdf: boolean,
+   *   defaultDisposition: UploadDisposition,
+   *   reason: string,
+   *   file: File | null,
+   *   segments: string[],
+   *   baseName: string,
+   * }>} */
+  const rows = []
+  const tree = analysis.mode === 'tree'
+  for (const item of analysis.items || []) {
+    const kind = filePreviewKind(item.file)
+    const pdfOnly = Boolean(item.pdfOnly)
+    // DOC/DOCX and XLS/XLSX can all convert to PDF; legacy is convert-only.
+    const allowToPdf = pdfOnly || kind === 'docx' || kind === 'xlsx'
+    const allowUpload = !pdfOnly
+    rows.push({
+      key: `item:${item.rel}`,
+      label: tree ? item.rel : item.baseName,
+      size: Number(item.file?.size) || 0,
+      kind: pdfOnly ? 'legacy' : kind,
+      locked: false,
+      allowUpload,
+      allowToPdf,
+      defaultDisposition: pdfOnly ? 'to_pdf' : 'upload',
+      reason: pdfOnly ? '旧格式：仅可转为 PDF 入库' : '',
+      file: item.file,
+      segments: item.segments || [],
+      baseName: item.baseName,
+    })
+  }
+  for (const skipped of analysis.skipped || []) {
+    rows.push({
+      key: `skip:${skipped.rel}:${skipped.name}:${skipped.reason}`,
+      label: skipped.rel || skipped.name,
+      size: 0,
+      kind: 'unknown',
+      locked: true,
+      allowUpload: false,
+      allowToPdf: false,
+      defaultDisposition: 'skip',
+      reason: skipReasonLabel(skipped.reason),
+      file: null,
+      segments: [],
+      baseName: skipped.name || '',
+    })
+  }
+  return rows
+}
+
+/**
+ * Upload confirm with per-file disposition: 上传 / 转为 PDF / 跳过.
+ * @param {{
+ *   analysis: ReturnType<typeof analyzeUploadSelection>,
+ *   title?: string,
+ *   lead?: string,
+ *   hint?: string,
+ *   confirmLabel?: string,
+ *   existingFiles?: object[],
+ *   folders?: object[],
+ *   folderSelect?: { label?: string, value?: string|null, options: Array<{ id: string|null, label: string }> },
+ * }} opts
+ * @returns {Promise<null | {
+ *   folderId: string | null,
+ *   dispositions: Record<string, UploadDisposition>,
+ *   rows: ReturnType<typeof buildUploadConfirmRows>,
+ * }>}
+ */
+export function openUploadConfirmSheet(opts = {}) {
+  const analysis = opts.analysis
+  const rows = buildUploadConfirmRows(analysis)
+  const existingFiles = opts.existingFiles || []
+  const folders = opts.folders || []
+  /** @type {Record<string, UploadDisposition>} */
+  const dispositions = {}
+  /** Keys auto-set to skip because of same-name collision (re-applied on folder change). */
+  const autoDupSkip = new Set()
+  for (const row of rows) {
+    dispositions[row.key] = row.defaultDisposition
+  }
+
+  const title = opts.title || '确认上传'
+  const confirmLabel = opts.confirmLabel || '上传'
+  const cancelLabel = '取消'
+  const folderSelect = opts.folderSelect || null
+
+  return new Promise((resolve) => {
+    const existing = document.getElementById('confirmSheet')
+    if (existing) existing.remove()
+
+    const dialog = document.createElement('dialog')
+    dialog.id = 'confirmSheet'
+    dialog.className = 'sheet sheet-confirm sheet-upload-confirm'
+
+    const inner = document.createElement('div')
+    inner.className = 'sheet-inner'
+
+    const head = document.createElement('header')
+    head.className = 'sheet-head'
+    const h2 = document.createElement('h2')
+    h2.textContent = title
+    head.appendChild(h2)
+
+    const body = document.createElement('div')
+    body.className = 'confirm-body'
+
+    if (opts.lead) {
+      const lead = document.createElement('p')
+      lead.className = 'confirm-lead'
+      lead.textContent = opts.lead
+      body.appendChild(lead)
+    }
+
+    const summary = document.createElement('p')
+    summary.className = 'upload-confirm-summary'
+    body.appendChild(summary)
+
+    const batch = document.createElement('div')
+    batch.className = 'upload-confirm-batch'
+    const hasConvertible = rows.some((r) => r.allowToPdf && !r.locked)
+    const hasUploadable = rows.some((r) => r.allowUpload && !r.locked)
+    const hasEditable = rows.some((r) => !r.locked)
+    function addBatchBtn(label, onClick, hidden = false) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'btn btn-ghost btn-compact'
+      btn.textContent = label
+      btn.hidden = hidden
+      btn.addEventListener('click', onClick)
+      batch.appendChild(btn)
+      return btn
+    }
+    if (hasEditable) {
+      addBatchBtn(
+        '全部上传',
+        () => {
+          for (const row of rows) {
+            if (!row.locked && row.allowUpload) {
+              dispositions[row.key] = 'upload'
+              autoDupSkip.delete(row.key)
+            }
+          }
+          paintRows()
+        },
+        !hasUploadable,
+      )
+      addBatchBtn(
+        '全部转为 PDF',
+        () => {
+          for (const row of rows) {
+            if (row.allowToPdf && !row.locked) {
+              dispositions[row.key] = 'to_pdf'
+              autoDupSkip.delete(row.key)
+            }
+          }
+          paintRows()
+        },
+        !hasConvertible,
+      )
+      addBatchBtn('全部跳过', () => {
+        for (const row of rows) {
+          if (!row.locked) {
+            dispositions[row.key] = 'skip'
+            autoDupSkip.delete(row.key)
+          }
+        }
+        paintRows()
+      })
+    }
+    body.appendChild(batch)
+
+    const note = document.createElement('p')
+    note.className = 'hint upload-confirm-note'
+    const noteBits = []
+    if (hasConvertible) {
+      noteBits.push(
+        '「转为 PDF」由服务器转换后只入库 PDF；.doc / .xls 不可存原件。版式可能与 Office 略有差异。',
+      )
+    }
+    noteBits.push('目标位置已有同名文件时默认跳过；若需再传一份可改回「上传 / 转为 PDF」。')
+    note.textContent = noteBits.join(' ')
+    body.appendChild(note)
+
+    const list = document.createElement('div')
+    list.className = 'upload-file-list'
+    body.appendChild(list)
+
+    /** @type {HTMLSelectElement | null} */
+    let folderSelectEl = null
+    if (folderSelect && Array.isArray(folderSelect.options)) {
+      const field = document.createElement('label')
+      field.className = 'confirm-folder-field'
+      const fieldLabel = document.createElement('span')
+      fieldLabel.className = 'confirm-highlight-label'
+      fieldLabel.textContent = folderSelect.label || '保存到'
+      folderSelectEl = document.createElement('select')
+      folderSelectEl.className = 'confirm-folder-select'
+      folderSelectEl.setAttribute('aria-label', folderSelect.label || '保存到')
+      const current =
+        folderSelect.value === null || folderSelect.value === undefined
+          ? ''
+          : String(folderSelect.value)
+      for (const opt of folderSelect.options) {
+        const option = document.createElement('option')
+        const id = opt.id == null || opt.id === '' ? '' : String(opt.id)
+        option.value = id
+        option.textContent = opt.label || (id ? id : '未分类')
+        if (id === current) option.selected = true
+        folderSelectEl.appendChild(option)
+      }
+      if (![...folderSelectEl.options].some((o) => o.selected) && folderSelectEl.options.length) {
+        folderSelectEl.options[0].selected = true
+      }
+      folderSelectEl.addEventListener('change', () => {
+        applyDuplicateDefaults(true)
+        paintRows()
+      })
+      field.append(fieldLabel, folderSelectEl)
+      body.appendChild(field)
+    }
+
+    if (opts.hint) {
+      const hint = document.createElement('p')
+      hint.className = 'hint confirm-hint'
+      hint.textContent = opts.hint
+      body.appendChild(hint)
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'confirm-actions'
+    const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
+    cancelBtn.className = 'btn btn-ghost'
+    cancelBtn.textContent = cancelLabel
+    const confirmBtn = document.createElement('button')
+    confirmBtn.type = 'button'
+    confirmBtn.className = 'btn btn-primary'
+    confirmBtn.textContent = confirmLabel
+    actions.append(cancelBtn, confirmBtn)
+
+    inner.append(head, body, actions)
+    dialog.appendChild(inner)
+    document.body.appendChild(dialog)
+
+    function currentParentFolderId() {
+      const raw = folderSelectEl?.value ?? ''
+      if (folderSelect) return raw ? raw : null
+      return folderSelect?.value === undefined ? null : folderSelect.value
+    }
+
+    function rowIsDuplicate(row, disposition, parentFolderId) {
+      if (row.locked || !row.file) return false
+      if (disposition === 'skip') return false
+      const targetId = resolveFolderIdBySegments(folders, parentFolderId, row.segments)
+      // Path not created yet → no existing collision under that leaf.
+      if (row.segments?.length && targetId === undefined) return false
+      const folderId = targetId === undefined ? parentFolderId ?? null : targetId
+      const outName = outputNameForDisposition(row.baseName, disposition)
+      return hasActiveFileNamed(existingFiles, folderId, outName)
+    }
+
+    /**
+     * @param {boolean} resetAutos When true (folder change / first open), re-skip duplicates.
+     */
+    function applyDuplicateDefaults(resetAutos) {
+      const parentId = currentParentFolderId()
+      if (resetAutos) {
+        for (const key of [...autoDupSkip]) {
+          const row = rows.find((r) => r.key === key)
+          if (row && !row.locked) dispositions[key] = row.defaultDisposition
+        }
+        autoDupSkip.clear()
+      }
+      for (const row of rows) {
+        if (row.locked) {
+          row.duplicate = false
+          continue
+        }
+        const d = dispositions[row.key]
+        const dupDefault = rowIsDuplicate(row, row.defaultDisposition, parentId)
+        const dupActive = d !== 'skip' && rowIsDuplicate(row, d, parentId)
+        if (resetAutos && dupDefault) {
+          dispositions[row.key] = 'skip'
+          autoDupSkip.add(row.key)
+          row.duplicate = true
+          continue
+        }
+        row.duplicate = Boolean(dupActive || (d === 'skip' && dupDefault))
+      }
+    }
+
+    function counts() {
+      let upload = 0
+      let toPdf = 0
+      let skip = 0
+      for (const row of rows) {
+        const d = dispositions[row.key]
+        if (d === 'upload') upload += 1
+        else if (d === 'to_pdf') toPdf += 1
+        else skip += 1
+      }
+      return { upload, toPdf, skip }
+    }
+
+    function paintRows() {
+      applyDuplicateDefaults(false)
+      const c = counts()
+      const dupN = rows.filter((r) => r.duplicate && !r.locked).length
+      summary.textContent =
+        `上传 ${c.upload} · 转为 PDF ${c.toPdf} · 跳过 ${c.skip}` +
+        (dupN ? `（其中同名 ${dupN}）` : '')
+      confirmBtn.disabled = c.upload + c.toPdf === 0
+      list.replaceChildren()
+      for (const row of rows) {
+        const el = document.createElement('div')
+        el.className = 'upload-file-row'
+        const d = dispositions[row.key]
+        if (d === 'skip') el.classList.add('is-skip')
+        else if (d === 'to_pdf') el.classList.add('is-to-pdf')
+        else el.classList.add('is-upload')
+        if (row.duplicate) el.classList.add('is-duplicate')
+
+        const main = document.createElement('div')
+        main.className = 'upload-file-main'
+        const nameEl = document.createElement('div')
+        nameEl.className = 'upload-file-name'
+        nameEl.innerHTML = fileTypeIcon(row.kind === 'unknown' ? row.label : { originalName: row.baseName || row.label })
+        const nameText = document.createElement('span')
+        nameText.className = 'upload-file-name-text'
+        nameText.textContent = row.label
+        nameText.title = row.label
+        nameEl.appendChild(nameText)
+        main.appendChild(nameEl)
+
+        const meta = document.createElement('div')
+        meta.className = 'upload-file-meta'
+        const bits = []
+        if (row.size) bits.push(formatSize(row.size))
+        if (row.locked) bits.push(row.reason || '不上传')
+        else if (row.reason) bits.push(row.reason)
+        if (row.duplicate) bits.push('目标位置已有同名文件')
+        meta.textContent = bits.join(' · ')
+        main.appendChild(meta)
+        el.appendChild(main)
+
+        const seg = document.createElement('div')
+        seg.className = 'upload-disposition'
+        seg.setAttribute('role', 'group')
+        seg.setAttribute('aria-label', `处置 ${row.label}`)
+
+        /** @type {Array<{ id: UploadDisposition, label: string, enabled: boolean }>} */
+        const optsList = [
+          {
+            id: 'upload',
+            label: '上传',
+            enabled: !row.locked && row.allowUpload !== false,
+          },
+          { id: 'to_pdf', label: '转为 PDF', enabled: !row.locked && row.allowToPdf },
+          { id: 'skip', label: '跳过', enabled: true },
+        ]
+        for (const opt of optsList) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'upload-disposition-btn'
+          btn.textContent = opt.label
+          btn.disabled = !opt.enabled
+          if (d === opt.id) btn.classList.add('is-active')
+          btn.addEventListener('click', () => {
+            if (!opt.enabled) return
+            dispositions[row.key] = opt.id
+            autoDupSkip.delete(row.key)
+            paintRows()
+          })
+          seg.appendChild(btn)
+        }
+        el.appendChild(seg)
+        list.appendChild(el)
+      }
+    }
+
+    applyDuplicateDefaults(true)
+    paintRows()
+
+    let settled = false
+    function finish(ok) {
+      if (settled) return
+      settled = true
+      dialog.close()
+      dialog.remove()
+      if (!ok) {
+        resolve(null)
+        return
+      }
+      const raw = folderSelectEl?.value ?? ''
+      resolve({
+        folderId: raw ? raw : null,
+        dispositions: { ...dispositions },
+        rows,
+      })
+    }
+
+    cancelBtn.addEventListener('click', () => finish(false))
+    confirmBtn.addEventListener('click', () => {
+      if (confirmBtn.disabled) return
+      finish(true)
+    })
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault()
+      finish(false)
+    })
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) finish(false)
+    })
+
+    dialog.showModal()
+    confirmBtn.focus()
   })
 }
 

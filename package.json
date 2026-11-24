@@ -1,6 +1,6 @@
 {
   "name": "waxfolio",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "waxfolio — a sealed reader: self-hosted controlled PDF / DOCX / XLSX reading",
   "license": "MIT",
@@ -25,6 +25,7 @@
     "multer": "^2.5.0",
     "nanoid": "^5.1.5",
     "pdfjs-dist": "^4.10.38",
+    "reamkit": "^1.36.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

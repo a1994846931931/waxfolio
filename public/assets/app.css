@@ -1773,6 +1773,42 @@ a {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+.tree-row.is-file-upload-target,
+.tree-row-folder.is-file-upload-target {
+  position: relative;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent-soft) 85%, var(--bg));
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.tree-row.is-file-upload-target .tree-folder-actions {
+  visibility: hidden;
+}
+
+.tree-row.is-file-upload-target::after,
+.tree-row-folder.is-file-upload-target::after {
+  content: attr(data-upload-hint);
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+body.is-file-dragging .tree-row[data-tree-drop],
+body.is-file-dragging .tree-row-folder[data-tree-drop] {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -1px;
+}
+
 .tree-glyph,
 .ui-ico {
   flex-shrink: 0;
@@ -2222,6 +2258,200 @@ a {
   color: var(--ink-soft);
 }
 
+.upload-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 168px;
+  padding: 24px 16px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 40%, var(--bg-sidebar));
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease),
+    background var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.upload-dropzone:hover,
+.upload-dropzone:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.upload-dropzone.is-dragover,
+body.is-file-dragging .upload-dropzone {
+  border-color: var(--accent);
+  border-style: solid;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.upload-dropzone-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.upload-dropzone .hint {
+  margin: 0;
+  max-width: 36em;
+}
+
+.upload-dropzone .btn {
+  cursor: pointer;
+}
+
+.upload-dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.upload-dropzone.is-busy {
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+.upload-task-dock {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.upload-task {
+  pointer-events: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 92%, var(--bg-sidebar));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.upload-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.upload-task-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.upload-task-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-task-meta {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-task-chevron {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.upload-task-dismiss {
+  flex: 0 0 auto;
+}
+
+.upload-task-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 80%, transparent);
+  overflow: hidden;
+}
+
+.upload-task-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s var(--ease);
+}
+
+.upload-task[data-state='error'] .upload-task-fill {
+  background: var(--danger);
+}
+
+.upload-task[data-state='done'] .upload-task-fill {
+  background: var(--accent);
+}
+
+.upload-task-body {
+  display: grid;
+  gap: 6px;
+}
+
+.upload-task-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.upload-task-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.upload-task-log li {
+  padding: 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.upload-task-log li:first-child {
+  border-top: 0;
+}
+
+.upload-task-log li.is-error {
+  color: var(--danger);
+}
+
+.upload-task-log li.is-ok {
+  color: var(--ink);
+}
+
 .status {
   font-size: 13px;
   color: var(--ink-soft);
@@ -2667,9 +2897,153 @@ button.tree-folder:not(.tree-scope):not(.tree-folder-unfiled).active {
   user-select: none;
 }
 
+.confirm-folder-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.confirm-folder-select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+
 .confirm-hint {
   margin: 0;
   font-size: 12px;
+}
+
+.sheet-upload-confirm .sheet-inner {
+  max-width: min(560px, 94vw);
+}
+
+.upload-confirm-summary {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.upload-confirm-batch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.upload-confirm-note {
+  margin: 0;
+}
+
+.btn-compact {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.upload-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  padding: 2px;
+  margin: 4px 0;
+}
+
+.upload-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-sidebar);
+}
+
+.upload-file-row.is-skip {
+  opacity: 0.72;
+}
+
+.upload-file-row.is-duplicate {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+
+.upload-file-main {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.upload-file-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-file-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.upload-file-meta {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.upload-disposition {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.upload-disposition-btn {
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.upload-disposition-btn:last-child {
+  border-right: 0;
+}
+
+.upload-disposition-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.upload-disposition-btn.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.upload-disposition-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .upload-file-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .confirm-actions {

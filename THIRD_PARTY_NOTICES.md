@@ -21,6 +21,7 @@
 | xlsx | 浏览器端解析用户导入 Excel；阅读页 XLSX 预览 | Apache-2.0 | https://github.com/SheetJS/sheetjs |
 | docx-preview | 浏览器端 DOCX 版式预览 | Apache-2.0 | https://github.com/VolodymyrBaydalka/docxjs |
 | jszip | docx-preview 依赖（ZIP 解包；双许可 MIT/GPLv3，本项目按 MIT） | MIT | https://github.com/Stuk/jszip |
+| reamkit | 服务端 DOCX→PDF 转换（纯 JS，无 LibreOffice） | MIT | https://github.com/alex-krassavin/reamkit |
 
 ## Bundled static assets (`public/`)
 
