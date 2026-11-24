@@ -30,7 +30,7 @@ Open in a browser:
 
 ## Preview & watermark
 
-Supported uploads: **PDF**, **DOCX**, **XLSX** as originals. Legacy **DOC** / **XLS** convert to **PDF** on import (reamkit).
+Supported uploads: **PDF**, **DOCX**, **XLSX** as originals. Legacy **DOC** / **XLS** convert to **PDF** on import (reamkit; substitute fonts from local `@expo-google-fonts/*`, no CDN at convert time).
 
 - **PDF:** PDF.js paints each page onto a canvas, then stamps the watermark into the bitmap (so “Save image” still includes it).
 - **DOCX / XLSX:** rendered in the browser (`docx-preview` / SheetJS) with a **CSS watermark overlay** (brick/stagger rows like the PDF stamp; still weaker than canvas — DevTools can remove it). Preview host blocks select/copy/cut/context menu and common copy shortcuts to reduce casual redistribution.

@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.7.2'
+export const APP_VERSION = '0.7.3'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -1271,14 +1271,14 @@ export function createUploadTask(opts = {}) {
   function renderProgress() {
     const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
     fill.style.width = `${pct}%`
-    metaEl.textContent =
-      card.dataset.state === 'running'
-        ? total > 0
-          ? `${done}/${total}`
-          : '进行中'
-        : card.dataset.state === 'error'
-          ? '有失败'
-          : '已完成'
+    if (card.dataset.state === 'running') {
+      metaEl.textContent = total > 0 ? `${done}/${total}` : '进行中'
+    } else if (card.dataset.state === 'error') {
+      const n = Number(card.dataset.failCount) || 0
+      metaEl.textContent = n > 0 ? `失败 ${n}` : '有失败'
+    } else {
+      metaEl.textContent = '已完成'
+    }
   }
 
   function pushLog(line, kind = '') {
@@ -1319,21 +1319,59 @@ export function createUploadTask(opts = {}) {
     collapse() {
       setCollapsed(true)
     },
-    complete({ summary, errors } = {}) {
+    complete({ summary, errors, onRetryFailures } = {}) {
       const errList = Array.isArray(errors) ? errors : []
       card.dataset.state = errList.length ? 'error' : 'done'
+      card.dataset.failCount = String(errList.length)
       done = total > 0 ? total : done
       renderProgress()
       if (summary) {
         detailEl.textContent = summary
         pushLog(summary, errList.length ? 'error' : 'ok')
       }
-      for (const err of errList.slice(0, 20)) {
-        const name = err?.name || 'file'
-        const msg = err?.error || err?.message || String(err)
-        pushLog(`${name}：${msg}`, 'error')
+
+      body.querySelector('.upload-task-failures')?.remove()
+      if (errList.length) {
+        const failBox = document.createElement('div')
+        failBox.className = 'upload-task-failures'
+        const failHead = document.createElement('p')
+        failHead.className = 'upload-task-failures-head'
+        failHead.textContent = `未成功 ${errList.length} 个（可单独重试）`
+        const failList = document.createElement('ul')
+        failList.className = 'upload-task-fail-list'
+        for (const err of errList.slice(0, 40)) {
+          const li = document.createElement('li')
+          const name = document.createElement('div')
+          name.className = 'upload-task-fail-name'
+          name.textContent = err?.name || 'file'
+          name.title = err?.name || ''
+          const reason = document.createElement('div')
+          reason.className = 'upload-task-fail-reason'
+          const msg = err?.error || err?.message || String(err || '')
+          reason.textContent = msg
+          reason.title = msg
+          li.append(name, reason)
+          failList.appendChild(li)
+        }
+        failBox.append(failHead, failList)
+        if (typeof onRetryFailures === 'function') {
+          const retryBtn = document.createElement('button')
+          retryBtn.type = 'button'
+          retryBtn.className = 'btn btn-primary btn-compact upload-task-retry'
+          retryBtn.textContent = `重试这 ${errList.length} 个`
+          retryBtn.addEventListener('click', () => {
+            retryBtn.disabled = true
+            try {
+              onRetryFailures()
+            } catch {
+              retryBtn.disabled = false
+            }
+          })
+          failBox.appendChild(retryBtn)
+        }
+        body.insertBefore(failBox, logEl)
+        setCollapsed(false)
       }
-      if (errList.length) setCollapsed(false)
       dismissBtn.hidden = false
     },
     fail(message) {
@@ -1954,15 +1992,17 @@ export async function importFolderTree(analysis, opts = {}) {
         })
         saved.push(...(result.files || []))
         for (const err of result.errors || []) {
+          const name = err.name || 'file'
           failed.push({
-            name: err.name || 'file',
+            name,
             error: err.error || 'upload_failed',
+            file: batch.find((f) => f.name === name || f.webkitRelativePath?.endsWith(name)) || null,
           })
         }
       } catch (e) {
         const msg = String(e?.message || e || 'upload_failed')
         for (const f of batch) {
-          failed.push({ name: f.name, error: msg })
+          failed.push({ name: f.name, error: msg, file: f })
         }
       }
       done += batch.length
@@ -2309,6 +2349,15 @@ export function filePreviewKind(fileOrName) {
 }
 
 export function fileTypeIcon(fileOrName) {
+  const name = String(
+    typeof fileOrName === 'string'
+      ? fileOrName
+      : fileOrName?.originalName || fileOrName?.name || '',
+  ).toLowerCase()
+  // Icon by source extension — .doc/.xls are not preview kinds but still Word/Excel.
+  if (name.endsWith('.doc') || name.endsWith('.docx')) return FILE_ICO_DOCX
+  if (name.endsWith('.xls') || name.endsWith('.xlsx')) return FILE_ICO_XLSX
+  if (name.endsWith('.pdf')) return FILE_ICO_PDF
   switch (filePreviewKind(fileOrName)) {
     case 'docx':
       return FILE_ICO_DOCX
@@ -2888,6 +2937,7 @@ export function buildUploadConfirmRows(analysis) {
  *   title?: string,
  *   lead?: string,
  *   hint?: string,
+ *   folderHint?: string | ((folderId: string|null) => string),
  *   confirmLabel?: string,
  *   existingFiles?: object[],
  *   folders?: object[],
@@ -3037,19 +3087,46 @@ export function openUploadConfirmSheet(opts = {}) {
         const option = document.createElement('option')
         const id = opt.id == null || opt.id === '' ? '' : String(opt.id)
         option.value = id
-        option.textContent = opt.label || (id ? id : '未分类')
+        option.textContent = opt.label || (id ? id : '工作区根目录')
         if (id === current) option.selected = true
         folderSelectEl.appendChild(option)
       }
       if (![...folderSelectEl.options].some((o) => o.selected) && folderSelectEl.options.length) {
         folderSelectEl.options[0].selected = true
       }
-      folderSelectEl.addEventListener('change', () => {
-        applyDuplicateDefaults(true)
-        paintRows()
-      })
       field.append(fieldLabel, folderSelectEl)
       body.appendChild(field)
+    }
+
+    const mountHint = document.createElement('p')
+    mountHint.className = 'hint confirm-mount-hint'
+    mountHint.hidden = true
+    body.appendChild(mountHint)
+
+    function selectedFolderId() {
+      if (!folderSelectEl) {
+        return folderSelect?.value === undefined ? null : folderSelect.value
+      }
+      const v = folderSelectEl.value
+      return v === '' ? null : v
+    }
+
+    function paintMountHint() {
+      const fn = opts.folderHint
+      let text = ''
+      if (typeof fn === 'function') text = String(fn(selectedFolderId()) || '')
+      else if (typeof fn === 'string') text = fn
+      mountHint.textContent = text
+      mountHint.hidden = !text
+    }
+    paintMountHint()
+
+    if (folderSelectEl) {
+      folderSelectEl.addEventListener('change', () => {
+        applyDuplicateDefaults(true)
+        paintMountHint()
+        paintRows()
+      })
     }
 
     if (opts.hint) {

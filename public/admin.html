@@ -2223,15 +2223,17 @@
         els.uploadDropzone?.classList.toggle('is-busy', on)
       }
 
-      function uploadFolderOptions() {
+      function uploadFolderOptions(mode = 'files') {
         const paths = folderPathMap(allFolders)
         const sorted = [...allFolders].sort((a, b) => {
           const pa = paths.get(a.id) || a.name || ''
           const pb = paths.get(b.id) || b.name || ''
           return pa.localeCompare(pb, 'zh')
         })
+        const rootLabel =
+          mode === 'tree' ? '工作区根目录' : '未分类（根下散文件）'
         return [
-          { id: null, label: '未分类' },
+          { id: null, label: rootLabel },
           ...sorted.map((f) => ({
             id: f.id,
             label: paths.get(f.id) || f.name || f.id,
@@ -2246,36 +2248,50 @@
         return `将创建目录：${shown.join('、')}${more}`
       }
 
+      function folderMountHint(analysis, parentId) {
+        if (analysis.mode !== 'tree') return ''
+        const paths = folderPathMap(allFolders)
+        const parentLabel = parentId
+          ? paths.get(parentId) || parentId
+          : '工作区根目录'
+        const roots = analysis.roots || []
+        const rootPreview =
+          roots.slice(0, 3).join('、') +
+          (roots.length > 3 ? ` 等 ${roots.length} 个顶层文件夹` : '')
+        const bits = [
+          `挂载位置：${parentLabel}`,
+          rootPreview ? `将在其下新建：${rootPreview}` : '',
+          folderTreePreview(analysis.folderPaths),
+        ]
+        return bits.filter(Boolean).join(' · ')
+      }
+
       async function confirmUploadAnalysis(analysis, preferredFolderId) {
         const fallback = selectedFolder()?.id || null
         const preferred =
           preferredFolderId === undefined ? fallback : preferredFolderId
-        const treeHint =
-          analysis.mode === 'tree'
-            ? [
-                folderTreePreview(analysis.folderPaths),
-                '中断后已成功项会保留；可删除导入根目录清理半成品。',
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : ''
+        const isTree = analysis.mode === 'tree'
 
         return openUploadConfirmSheet({
           analysis,
           existingFiles: allFiles,
           folders: allFolders,
-          title: analysis.mode === 'tree' ? '确认导入文件夹' : '确认上传',
-          lead:
-            analysis.mode === 'tree'
-              ? '请为每个文件选择处置；同名已存在时默认跳过'
-              : '请为每个文件选择处置方式；同名已存在时默认跳过',
+          title: isTree ? '确认导入文件夹' : '确认上传',
+          lead: isTree
+            ? '请为每个文件选择处置；同名已存在时默认跳过。文件夹会挂到所选位置之下。'
+            : '请为每个文件选择处置方式；同名已存在时默认跳过',
           folderSelect: {
-            label: analysis.mode === 'tree' ? '挂到目录下' : '保存到',
+            label: isTree ? '挂载到' : '保存到',
             value: preferred,
-            options: uploadFolderOptions(),
+            options: uploadFolderOptions(isTree ? 'tree' : 'files'),
           },
-          hint: treeHint,
-          confirmLabel: analysis.mode === 'tree' ? '导入' : '开始',
+          folderHint: isTree
+            ? (folderId) => folderMountHint(analysis, folderId)
+            : '',
+          hint: isTree
+            ? '中断后已成功项会保留；可删除导入根目录清理半成品。'
+            : '',
+          confirmLabel: isTree ? '导入' : '开始',
         })
       }
 
@@ -2432,9 +2448,14 @@
             const { files, errors } = await uploadPdfs(picked, { folderId })
             saved.push(...(files || []))
             for (const err of errors || []) {
+              const name = err.name || 'file'
               failed.push({
-                name: err.name || 'file',
+                name,
                 error: err.error || 'upload_failed',
+                file:
+                  picked.find(
+                    (f) => f.name === name || f.webkitRelativePath?.endsWith(name),
+                  ) || null,
               })
             }
             progressDone = uploadItems.length
@@ -2465,9 +2486,9 @@
               bumpProgress(`已转换 ${label}`)
             } catch (e) {
               const errMsg = String(e?.message || e || 'convert_failed')
-              failed.push({ name: label, error: errMsg })
+              failed.push({ name: label, error: errMsg, file: item.file })
               bumpProgress(`${label} 转换失败`)
-              task.log(`${label}：${errMsg}`, 'error')
+              task.log(`${label} 转换失败`, 'error')
             }
           }
 
@@ -2484,9 +2505,24 @@
             const mapped = uploadErrorMessage(raw)
             const detail =
               /[\u4e00-\u9fff]/.test(raw) && raw.length > 4 ? raw : mapped || raw
-            return { name: e.name, error: detail }
+            return { name: e.name, error: detail, file: e.file || null }
           })
-          task.complete({ summary, errors: errorDetails })
+          const retryFiles = errorDetails.map((e) => e.file).filter(Boolean)
+          task.complete({
+            summary,
+            errors: errorDetails,
+            onRetryFailures:
+              retryFiles.length > 0
+                ? () => {
+                    uploadSelectedFiles(retryFiles, {
+                      confirm: true,
+                      folderId,
+                    }).catch((err) =>
+                      setStatus(String(err?.message || err), true),
+                    )
+                  }
+                : null,
+          })
           setStatus(summary, failed.length > 0)
           if (importRootIds[0]) selected = importRootIds[0]
           else if (folderId) selected = folderId

@@ -2561,6 +2561,64 @@ body.is-file-dragging .upload-dropzone {
   color: var(--ink);
 }
 
+.upload-task-failures {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger-soft) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent);
+}
+
+.upload-task-failures-head {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.upload-task-fail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 140px;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+}
+
+.upload-task-fail-list li {
+  min-width: 0;
+}
+
+.upload-task-fail-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-task-fail-reason {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.upload-task-retry {
+  justify-self: start;
+}
+
+.confirm-mount-hint {
+  margin: 0 0 4px;
+  white-space: normal;
+}
+
 .status {
   font-size: 13px;
   color: var(--ink-soft);
