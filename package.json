@@ -14,7 +14,8 @@
     "start": "npm run build && node dist/index.js",
     "start:prod": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts",
+    "screenshots": "node scripts/capture-readme-screenshots.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/arimo": "^0.4.3",
@@ -40,6 +41,7 @@
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.10",
     "bootstrap-icons": "^1.13.2",
+    "playwright": "^1.51.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }
