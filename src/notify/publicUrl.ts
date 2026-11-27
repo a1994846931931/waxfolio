@@ -23,6 +23,20 @@ export function buildWorkspaceReaderUrl(workspaceId: string): string {
   return buildPublicUrl(`/${q}`)
 }
 
+/**
+ * Deep link into a document on the reader home.
+ * `d` is the file id (nanoid short code). Link does not grant access.
+ */
+export function buildDocumentReaderUrl(workspaceId: string, fileId: string): string {
+  const ws = String(workspaceId || '').trim()
+  const d = String(fileId || '').trim()
+  const params = new URLSearchParams()
+  if (ws) params.set('ws', ws)
+  if (d) params.set('d', d)
+  const q = params.toString()
+  return buildPublicUrl(q ? `/?${q}` : '/')
+}
+
 /** Product mark for WeCom card source icon (PNG preferred by clients). */
 export function buildProductMarkUrl(): string {
   return buildPublicUrl('/assets/logo-square-640.png')

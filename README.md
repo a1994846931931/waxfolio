@@ -8,7 +8,7 @@
 
 Product mark: `public/assets/favicon.svg` (site / tab), `public/assets/logo-square.svg` and `logo-square-640.png` (WeChat Work and other square app slots). Mascot source sheets (not wired into UI yet): `docs/brand/`. Details: `docs/UI.md`.
 
-Current scope: **upload / encrypt / store / read**, plus **workspaces** (isolation boundary with a topbar switcher). Open access is the default for local trials. Organizational login: `docs/Auth.md`. Do not expose open mode on untrusted networks.
+Current scope: **upload / encrypt / store / read**, plus **workspaces** (isolation boundary with a sidebar switcher) and **document deep links** (`/?ws=&d=` — shareable short codes that do not grant access). Open access is the default for local trials. Organizational login: `docs/Auth.md`. Do not expose open mode on untrusted networks.
 
 ## Quick start
 

@@ -89,6 +89,7 @@
               </div>
             </div>
             <div class="topbar-spacer"></div>
+            <button type="button" class="btn btn-ghost" id="copyLinkBtn" hidden>复制链接</button>
             <button type="button" class="btn btn-ghost" id="closeBtn" hidden>关闭</button>
             <button type="button" class="btn btn-ghost" id="openAdmin" hidden>工作区管理</button>
           </div>
@@ -120,12 +121,14 @@
         applyBrand,
         applyToBecomeWorkspaceAdmin,
         applyToWorkspace,
+        buildDocumentShareUrl,
         buildFolderTree,
         clearPreview,
         fetchPublicConfig,
         formatReadingMeta,
         getCachedWorkspace,
         getCurrentWorkspaceId,
+        getDocumentIdFromUrl,
         getFile,
         href,
         listFiles,
@@ -137,6 +140,7 @@
         mountWorkspaceSwitcher,
         openPreview,
         setCurrentWorkspaceId,
+        setDocumentIdInUrl,
         setTreeLabelName,
         workspaceHasRead,
         workspaceHasWrite,
@@ -166,6 +170,7 @@
         zoomFitBtn: document.getElementById('zoomFitBtn'),
         zoomInBtn: document.getElementById('zoomInBtn'),
         refreshBtn: document.getElementById('refreshBtn'),
+        copyLinkBtn: document.getElementById('copyLinkBtn'),
         closeBtn: document.getElementById('closeBtn'),
         openAdmin: document.getElementById('openAdmin'),
         sideSearch: document.getElementById('sideSearch'),
@@ -187,8 +192,69 @@
       /** @type {null | { gotoPage: Function, zoomIn: Function, zoomOut: Function, fitWidth: Function, subscribe: Function }} */
       let pdfReader = null
       let pdfUnsub = null
+      let readerBaseTitle = document.title || '阅读'
+      let copyLinkTimer = 0
       const UNFILED_TREE_ID = 'unfiled'
       const treeExp = createTreeExpansionState({ page: 'reader' })
+
+      function setReaderDocTitle(fileName) {
+        const name = String(fileName || '').trim()
+        document.title = name ? `${name} · ${readerBaseTitle}` : readerBaseTitle
+      }
+
+      function resetReaderChrome() {
+        setReaderDocTitle('')
+        els.copyLinkBtn.hidden = true
+        els.copyLinkBtn.textContent = '复制链接'
+        els.copyLinkBtn.disabled = false
+      }
+
+      function clearDocumentDeepLink() {
+        setDocumentIdInUrl(null)
+        resetReaderChrome()
+      }
+
+      function showDeepLinkFailed() {
+        selectedId = null
+        showDesert(true, { clearLink: true })
+        els.docTitle.textContent = '无法打开该文档'
+        els.desertTitle.textContent = '无法打开该文档'
+        els.desertText.textContent =
+          '链接无效、文档已不可见，或你没有阅读权限。'
+        els.desertCta.hidden = true
+        els.desertArt.hidden = true
+        els.desert.classList.add('is-idle')
+      }
+
+      async function copyShareLink() {
+        if (!selectedId) return
+        const url = buildDocumentShareUrl(getCurrentWorkspaceId(), selectedId)
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(url)
+          } else {
+            throw new Error('clipboard_unavailable')
+          }
+        } catch {
+          const input = document.createElement('input')
+          input.value = url
+          input.setAttribute('readonly', '')
+          input.style.position = 'fixed'
+          input.style.opacity = '0'
+          document.body.appendChild(input)
+          input.select()
+          try {
+            document.execCommand('copy')
+          } finally {
+            input.remove()
+          }
+        }
+        els.copyLinkBtn.textContent = '已复制'
+        window.clearTimeout(copyLinkTimer)
+        copyLinkTimer = window.setTimeout(() => {
+          els.copyLinkBtn.textContent = '复制链接'
+        }, 1600)
+      }
 
       function toggleTreeBranch(id, { allowed = true } = {}) {
         if (!allowed) return
@@ -257,9 +323,15 @@
         els.docTitle.textContent = hasFiles ? '未选择文件' : '知识荒漠区'
         els.docMeta.textContent = ''
         hidePdfTools()
+        resetReaderChrome()
       }
 
-      function showDesert(show) {
+      /**
+       * @param {boolean} show
+       * @param {{ clearLink?: boolean }} [opts] clearLink only when user closes / link invalid —
+       *   not on boot/refresh idle, or `?d=` would be wiped before deep-link open.
+       */
+      function showDesert(show, { clearLink = false } = {}) {
         els.desert.hidden = !show
         els.viewerWrap.classList.toggle('is-on', !show)
         els.closeBtn.hidden = show
@@ -269,6 +341,7 @@
           hidePdfTools()
           clearPreview(els.pdfHost)
           paintIdleStage()
+          if (clearLink) clearDocumentDeepLink()
           for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
             btn.classList.remove('active')
           }
@@ -423,6 +496,10 @@
           treeExp.ensureOpen(UNFILED_TREE_ID)
         }
         selectedId = f.id
+        setDocumentIdInUrl(f.id)
+        setReaderDocTitle(f.originalName)
+        els.copyLinkBtn.hidden = false
+        els.copyLinkBtn.textContent = '复制链接'
         renderTree()
         for (const btn of els.treeRoot.querySelectorAll('button[data-id]')) {
           btn.classList.toggle('active', btn.dataset.id === f.id)
@@ -537,10 +614,16 @@
           if (still) openFile(still)
           else {
             selectedId = null
-            showDesert(true)
+            showDesert(true, { clearLink: true })
           }
-        } else {
+        } else if (!getDocumentIdFromUrl()) {
           showDesert(true)
+        } else {
+          // Keep idle shell but preserve `?d=` for the boot deep-link opener.
+          paintIdleStage()
+          els.desert.hidden = false
+          els.viewerWrap.classList.remove('is-on')
+          els.closeBtn.hidden = true
         }
       }
 
@@ -556,8 +639,12 @@
         location.href = href('/admin')
       })
 
+      els.copyLinkBtn.addEventListener('click', () => {
+        copyShareLink().catch(() => {})
+      })
+
       els.closeBtn.addEventListener('click', () => {
-        showDesert(true)
+        showDesert(true, { clearLink: true })
       })
 
       els.openAdmin.addEventListener('click', () => {
@@ -600,7 +687,8 @@
       const workspaceReady = mountWorkspaceSwitcher({
         onChange: () => {
           selectedId = null
-          showDesert(true)
+          // setCurrentWorkspaceId already drops `d` when ws changes.
+          showDesert(true, { clearLink: true })
           treeExp.setWorkspace(getCurrentWorkspaceId())
           refresh().catch((e) => alert(String(e.message || e)))
         },
@@ -609,6 +697,7 @@
         .then((cfg) => {
           if (cfg.watermarkLabel) watermarkLabel = String(cfg.watermarkLabel)
           applyBrand(cfg.settings || cfg, '阅读')
+          readerBaseTitle = document.title || '阅读'
         })
         .catch(() => {})
         .finally(() => {
@@ -616,8 +705,10 @@
             .catch(() => {})
             .then(() => refresh())
             .then(async () => {
-              const want = new URLSearchParams(location.search).get('id')
+              const want = getDocumentIdFromUrl()
               if (!want) return
+              const ws = getCachedWorkspace(getCurrentWorkspaceId())
+              if (ws && !workspaceHasRead(ws)) return
               const listed = files.find((x) => x.id === want)
               if (listed) {
                 openFile(listed)
@@ -625,15 +716,23 @@
               }
               try {
                 const meta = await getFile(want)
-                if (!meta) return
-                if (meta.workspaceId) {
+                if (!meta) {
+                  showDeepLinkFailed()
+                  return
+                }
+                if (meta.workspaceId && meta.workspaceId !== getCurrentWorkspaceId()) {
                   setCurrentWorkspaceId(meta.workspaceId)
+                  setDocumentIdInUrl(want)
+                  const sel = document.querySelector(
+                    '[data-workspace-switcher] .workspace-select',
+                  )
+                  if (sel instanceof HTMLSelectElement) sel.value = meta.workspaceId
                   await refresh()
                 }
                 const again = files.find((x) => x.id === want) || meta
                 openFile(again)
               } catch {
-                /* ignore */
+                showDeepLinkFailed()
               }
             })
             .catch((e) => {

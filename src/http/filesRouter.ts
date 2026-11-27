@@ -1,7 +1,10 @@
 import { Router, type Request, type Response } from 'express'
 import multer from 'multer'
 import { nanoid } from 'nanoid'
-import { denyUnlessWorkspaceAccess } from '../auth/workspaceAccess.js'
+import {
+  denyUnlessWorkspaceAccess,
+  type WorkspaceAccess,
+} from '../auth/workspaceAccess.js'
 import { config } from '../config.js'
 import {
   getStoredFile,
@@ -13,6 +16,7 @@ import {
   softDeleteStored,
   storeEncryptedFile,
 } from '../storage/blobStore.js'
+import type { FileRecord } from '../storage/catalog.js'
 import {
   convertOfficeToPdf,
   isConvertibleOfficeName,
@@ -22,6 +26,24 @@ import { decodeUploadFilename } from '../util/filenameEncoding.js'
 import { resolveActiveWorkspaceId } from '../storage/workspaceStore.js'
 
 const MAX_FILES_PER_UPLOAD = 20
+
+/**
+ * Readers may only open visible, non-trashed files by known id.
+ * Writers keep managing hidden / trash. Failures look like not_found.
+ */
+function assertReaderMayOpen(
+  req: Request,
+  res: Response,
+  record: FileRecord,
+): WorkspaceAccess | null {
+  const access = denyUnlessWorkspaceAccess(req, res, record.workspaceId, 'read')
+  if (!access) return null
+  if (!access.canWrite && (!record.visible || record.deletedAt)) {
+    res.status(404).json({ error: 'not_found' })
+    return null
+  }
+  return access
+}
 
 const MIME_BY_KIND = {
   pdf: 'application/pdf',
@@ -236,7 +258,7 @@ filesRouter.get('/:id', (req, res) => {
     res.status(404).json({ error: 'not_found' })
     return
   }
-  if (!denyUnlessWorkspaceAccess(req, res, record.workspaceId, 'read')) return
+  if (!assertReaderMayOpen(req, res, record)) return
   res.json({ file: record })
 })
 
@@ -267,7 +289,7 @@ filesRouter.get('/:id/content', (req, res) => {
       res.status(404).json({ error: 'not_found' })
       return
     }
-    if (!denyUnlessWorkspaceAccess(req, res, meta.workspaceId, 'read')) return
+    if (!assertReaderMayOpen(req, res, meta)) return
     const { record, data } = readDecrypted(req.params.id)
     res.setHeader('Content-Type', record.mimeType)
     res.setHeader(

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { config } from '../config.js'
 import {
+  buildDocumentReaderUrl,
   buildOpenBrowserBridgeUrl,
   buildPublicUrl,
   buildWorkspaceAdminUrl,
@@ -31,6 +32,13 @@ describe('buildWorkspaceReaderUrl', () => {
   it('includes ws query on home', () => {
     const url = buildWorkspaceReaderUrl('ws-1')
     assert.match(url, /\/\?ws=ws-1$/)
+  })
+})
+
+describe('buildDocumentReaderUrl', () => {
+  it('includes ws and d query on home', () => {
+    const url = buildDocumentReaderUrl('ws-1', 'fileShortCode')
+    assert.match(url, /\/\?ws=ws-1&d=fileShortCode$/)
   })
 })
 

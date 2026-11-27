@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.8.1'
+export const APP_VERSION = '0.9.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -376,6 +376,7 @@ export function getCurrentWorkspaceId() {
 /** Persist selection and sync `?ws=` without reloading. */
 export function setCurrentWorkspaceId(id) {
   const next = String(id || '').trim() || DEFAULT_WORKSPACE_ID
+  const prev = getCurrentWorkspaceId()
   try {
     localStorage.setItem(WS_STORAGE_KEY, next)
   } catch {
@@ -383,12 +384,49 @@ export function setCurrentWorkspaceId(id) {
   }
   try {
     const u = new URL(location.href)
+    if (prev !== next) u.searchParams.delete('d')
     u.searchParams.set('ws', next)
     history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`)
   } catch {
     /* ignore */
   }
   return next
+}
+
+/** Document short code in the reader URL (`d` = file id). */
+export function getDocumentIdFromUrl() {
+  try {
+    return new URLSearchParams(location.search).get('d')?.trim() || ''
+  } catch {
+    return ''
+  }
+}
+
+/** Sync or clear `?d=` without reload. Keeps `ws` and other params. */
+export function setDocumentIdInUrl(fileId) {
+  try {
+    const u = new URL(location.href)
+    const next = String(fileId || '').trim()
+    if (next) u.searchParams.set('d', next)
+    else u.searchParams.delete('d')
+    history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`)
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Absolute same-origin share URL for a document (does not grant access).
+ * @param {string} workspaceId
+ * @param {string} fileId
+ */
+export function buildDocumentShareUrl(workspaceId, fileId) {
+  const ws = String(workspaceId || '').trim() || getCurrentWorkspaceId()
+  const d = String(fileId || '').trim()
+  const u = new URL(`${location.origin}${publicPrefix()}/`)
+  if (ws) u.searchParams.set('ws', ws)
+  if (d) u.searchParams.set('d', d)
+  return u.toString()
 }
 
 /** @type {object[]|null} */
