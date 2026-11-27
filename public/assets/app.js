@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.8.0'
+export const APP_VERSION = '0.8.1'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -3835,24 +3835,25 @@ export function mountSystemMenu(opts = {}) {
 
 /**
  * Paint tiled watermark into the page bitmap (so “Save image” keeps the mark).
- * Spacing is derived from measured text size so long labels don’t overlap,
- * and alternate rows are offset (brick layout) for even coverage.
+ * Size and spacing scale with the bitmap — never a fixed CSS-px floor — so
+ * zooming out densifies marks instead of leaving screenshotable gaps.
+ * Alternate rows are offset (brick layout) for even coverage.
  */
 export function stampWatermark(canvas, label) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
   const text = `${label} · ${new Date().toLocaleString()}`
-  // ~1.2% of backing-store width (device pixels), clamped — readable, not shouting.
-  const fontSize = Math.min(36, Math.max(22, Math.round(canvas.width * 0.012)))
+  // ~1.4% of backing-store width; min 1px only to keep fillText valid.
+  const fontSize = Math.max(1, Math.round(canvas.width * 0.014))
   const angle = (-24 * Math.PI) / 180
 
   ctx.save()
   ctx.font = `500 ${fontSize}px "DM Sans", "Noto Sans SC", sans-serif`
-  const textW = ctx.measureText(text).width
-  // Gap ≈ half a label horizontally; vertically ≈ 3.2× font after tilt.
-  const stepX = textW + fontSize * 6
-  const stepY = fontSize * 5.5
+  const textW = Math.max(fontSize, ctx.measureText(text).width)
+  // Tight brick: small gaps so reduced zoom cannot open clean crop regions.
+  const stepX = Math.max(fontSize * 2, textW + fontSize * 2.2)
+  const stepY = fontSize * 3.2
 
   ctx.globalAlpha = 0.14
   ctx.fillStyle = '#37352f'
@@ -3863,10 +3864,14 @@ export function stampWatermark(canvas, label) {
 
   const pad = Math.hypot(canvas.width, canvas.height)
   let row = 0
-  for (let y = -pad; y <= pad; y += stepY) {
+  // Cap iterations if a pathological tiny step appears (defensive).
+  const maxMarks = 20000
+  let marks = 0
+  for (let y = -pad; y <= pad && marks < maxMarks; y += stepY) {
     const xShift = row % 2 === 0 ? 0 : stepX / 2
-    for (let x = -pad + xShift; x <= pad; x += stepX) {
+    for (let x = -pad + xShift; x <= pad && marks < maxMarks; x += stepX) {
       ctx.fillText(text, x, y)
+      marks += 1
     }
     row += 1
   }
