@@ -62,7 +62,7 @@ Rules:
 
 ```bash
 ./package.sh
-# → waxfolio_v0.5.0_g<sha>_<timestamp>.tar.gz
+# → waxfolio_v2.0.0_g<sha>_<timestamp>.tar.gz   # filename uses package.json version; 2.0.0 is illustrative only
 ```
 
 The archive includes `dist/`, `public/`, lockfile, `deploy.sh`, `ecosystem.config.cjs`, license, and `.env.example`. It excludes `node_modules`, `.env`, `data/`, and `src/`.
@@ -71,7 +71,7 @@ The archive includes `dist/`, `public/`, lockfile, `deploy.sh`, `ecosystem.confi
 
 ```bash
 mkdir -p /opt/waxfolio/v2
-tar xzf waxfolio_v….tar.gz -C /opt/waxfolio/v2
+tar xzf waxfolio_v2.0.0_g….tar.gz -C /opt/waxfolio/v2
 cd /opt/waxfolio/v2
 ./deploy.sh    # npm install --omit=dev, replace PM2 process, start from this cwd
 ```

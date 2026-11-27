@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.7.3'
+export const APP_VERSION = '0.8.0'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
@@ -2322,6 +2322,26 @@ export const PLUS_ICO = bi('plus-lg', 'ui-ico')
 export const REFRESH_ICO = bi('arrow-clockwise', 'ui-ico')
 export const THREE_DOTS_ICO = bi('three-dots', 'ui-ico')
 
+/** macOS Preview–style magnifier glyphs (stroke icons). */
+function zoomGlassSvg(inner) {
+  return `<svg class="ui-ico zoom-glass-ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.4"/>
+  <path d="M10.2 10.2L13.25 13.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  ${inner}
+</svg>`
+}
+
+export const ZOOM_OUT_ICO = zoomGlassSvg(
+  `<path d="M5.1 7h3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
+)
+/** Middle control: suitable / reading width (Preview “1” glyph). */
+export const ZOOM_FIT_ICO = zoomGlassSvg(
+  `<text x="7" y="9.15" text-anchor="middle" fill="currentColor" font-size="6.2" font-family="system-ui, -apple-system, sans-serif" font-weight="600">1</text>`,
+)
+export const ZOOM_IN_ICO = zoomGlassSvg(
+  `<path d="M5.1 7h3.8M7 5.1v3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
+)
+
 /** @returns {'pdf' | 'docx' | 'xlsx' | 'unknown'} */
 export function filePreviewKind(fileOrName) {
   const name = String(
@@ -3823,8 +3843,8 @@ export function stampWatermark(canvas, label) {
   if (!ctx) return
 
   const text = `${label} · ${new Date().toLocaleString()}`
-  // ~2.2% of page width, clamped — readable, not shouting over the page.
-  const fontSize = Math.min(18, Math.max(15, Math.round(canvas.width * 0.022)))
+  // ~1.2% of backing-store width (device pixels), clamped — readable, not shouting.
+  const fontSize = Math.min(36, Math.max(22, Math.round(canvas.width * 0.012)))
   const angle = (-24 * Math.PI) / 180
 
   ctx.save()
@@ -3851,6 +3871,49 @@ export function stampWatermark(canvas, label) {
     row += 1
   }
   ctx.restore()
+}
+
+/**
+ * Build a canvas whose bitmap is exactly destW×destH.
+ * Stepwise ≤½ draws (mipmap) stay sharper than one-shot bilinear or CSS
+ * compositor resampling of an oversized buffer.
+ * @param {HTMLCanvasElement} src
+ * @param {number} destW
+ * @param {number} destH
+ */
+function canvasAtExactPixels(src, destW, destH) {
+  const w = Math.max(1, Math.floor(destW))
+  const h = Math.max(1, Math.floor(destH))
+  if (src.width === w && src.height === h) return src
+
+  let cur = src
+  while (cur.width >= w * 2 && cur.height >= h * 2) {
+    const nextW = Math.max(w, Math.floor(cur.width / 2))
+    const nextH = Math.max(h, Math.floor(cur.height / 2))
+    if (nextW >= cur.width || nextH >= cur.height) break
+    const tmp = document.createElement('canvas')
+    tmp.width = nextW
+    tmp.height = nextH
+    const tctx = tmp.getContext('2d', { alpha: false })
+    if (!tctx) break
+    tctx.imageSmoothingEnabled = true
+    tctx.imageSmoothingQuality = 'high'
+    tctx.drawImage(cur, 0, 0, nextW, nextH)
+    cur = tmp
+  }
+
+  if (cur.width === w && cur.height === h) return cur
+
+  const out = document.createElement('canvas')
+  out.width = w
+  out.height = h
+  const ctx = out.getContext('2d', { alpha: false })
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(cur, 0, 0, w, h)
+  }
+  return out
 }
 
 let pdfjsLibPromise = null
@@ -4064,36 +4127,583 @@ function findDocxPageEls(root) {
   return []
 }
 
-/** Render PDF pages to canvas, then stamp watermark into each bitmap. */
+/**
+ * Zoom is relative to「实际预览宽度」.
+ * PDF points are 1/72″; CSS reference pixels are 1/96″, so 100% uses 96/72
+ * (not raw pdf.js scale:1, which looks ~25% too small on screen).
+ * Zoom range ≈ 10%–300%. 「合适宽度」auto-picks a comfortable scale.
+ */
+const PDF_USER_SCALE_MIN = 0.1
+const PDF_USER_SCALE_MAX = 3
+/** Multiplicative zoom step (Preview-like); linear 10% was too fine. */
+const PDF_USER_SCALE_FACTOR = 1.25
+/** Mild supersample above display@dpr when zoomed in, before mipmap to 1:1. */
+const PDF_SUPERSAMPLE = 1.25
+/** CSS px per PDF point at 100% actual preview size. */
+const PDF_ACTUAL_PX_PER_POINT = 96 / 72
+/** Auto-fit target: ≤90% of host, capped so wide stages keep side gutters. */
+const PDF_COMFORT_PAGE_WIDTH = 840
+const PDF_COMFORT_WIDTH_RATIO = 0.9
+/** Extra pages to keep rendered above/below the intersecting set. */
+const PDF_NEAR_PAGES = 2
+
+/**
+ * @typedef {{
+ *   kind: 'pdf',
+ *   getCurrent: () => number,
+ *   getTotal: () => number,
+ *   getUserScale: () => number,
+ *   getZoomBounds: () => { min: number, max: number },
+ *   gotoPage: (n: number) => void,
+ *   zoomIn: () => void,
+ *   zoomOut: () => void,
+ *   fitWidth: () => void,
+ *   setUserScale: (n: number) => void,
+ *   subscribe: (cb: (state: { current: number, total: number, userScale: number }) => void) => () => void,
+ *   dispose: () => void,
+ * }} PdfReader
+ */
+
+function clampPdfUserScale(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 1
+  return Math.min(PDF_USER_SCALE_MAX, Math.max(PDF_USER_SCALE_MIN, Math.round(n * 100) / 100))
+}
+
+function isEditableKeyTarget(target) {
+  if (!target || !(target instanceof Element)) return false
+  const el = /** @type {HTMLElement} */ (target)
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (el.isContentEditable) return true
+  return Boolean(el.closest('input, textarea, select, [contenteditable="true"]'))
+}
+
+function disposePdfReader(host) {
+  if (!host) return
+  // Invalidate in-flight renderPdfPages so a late await cannot repaint the host.
+  host._pdfSession = (host._pdfSession || 0) + 1
+  const reader = host._pdfReader
+  if (reader && typeof reader.dispose === 'function') {
+    try {
+      reader.dispose()
+    } catch {
+      /* ignore */
+    }
+  }
+  host._pdfReader = null
+}
+
+function makeDisposedPdfReader() {
+  /** @type {PdfReader} */
+  const reader = {
+    kind: 'pdf',
+    getCurrent: () => 1,
+    getTotal: () => 0,
+    getUserScale: () => 1,
+    getZoomBounds: () => ({ min: PDF_USER_SCALE_MIN, max: PDF_USER_SCALE_MAX }),
+    gotoPage() {},
+    zoomIn() {},
+    zoomOut() {},
+    fitWidth() {},
+    setUserScale() {},
+    subscribe(cb) {
+      cb({ current: 1, total: 0, userScale: 1 })
+      return () => {}
+    },
+    dispose() {},
+  }
+  return reader
+}
+
+/**
+ * Virtualized PDF reader: skeleton slots + near-viewport canvas render,
+ * fit-width zoom, jump-to-page, and keyboard navigation.
+ * @returns {Promise<PdfReader>}
+ */
 export async function renderPdfPages(host, url, watermarkLabel = '内部预览', opts = {}) {
   disposePreviewMeta(host)
+  disposePdfReader(host)
   previewStatus(host, '加载中…')
 
-  const pdfjs = await loadPdfjs()
-  const task = pdfjs.getDocument({ url, withCredentials: false })
-  const pdf = await task.promise
-  host.replaceChildren()
+  const session = (host._pdfSession = (host._pdfSession || 0) + 1)
+  const stillMine = () => host._pdfSession === session
 
-  const maxWidth = Math.max(320, host.clientWidth - 24)
-  for (let n = 1; n <= pdf.numPages; n++) {
-    const page = await pdf.getPage(n)
-    const unscaled = page.getViewport({ scale: 1 })
-    const scale = maxWidth / unscaled.width
-    const viewport = page.getViewport({ scale })
-    const canvas = document.createElement('canvas')
-    canvas.className = 'pdf-page'
-    canvas.width = viewport.width
-    canvas.height = viewport.height
-    host.appendChild(canvas)
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
-    stampWatermark(canvas, watermarkLabel)
+  const pdfjs = await loadPdfjs()
+  if (!stillMine()) return makeDisposedPdfReader()
+
+  const destroyPdfQuiet = (doc) => {
+    try {
+      doc?.destroy?.()
+    } catch {
+      /* ignore */
+    }
   }
-  const pages = [...host.querySelectorAll('.pdf-page')]
-  host._previewMetaDispose = mountScrollPageMeta(host, pages, {
+
+  /** @type {any} */
+  let pdf = null
+  /** @type {any} */
+  let page1 = null
+  try {
+    pdf = await pdfjs.getDocument({ url, withCredentials: false }).promise
+    if (!stillMine()) {
+      destroyPdfQuiet(pdf)
+      return makeDisposedPdfReader()
+    }
+    // Size skeleton from page 1 so scrolling is available immediately.
+    page1 = await pdf.getPage(1)
+    if (!stillMine()) {
+      destroyPdfQuiet(pdf)
+      return makeDisposedPdfReader()
+    }
+  } catch (err) {
+    destroyPdfQuiet(pdf)
+    throw err
+  }
+  const total = pdf.numPages
+  const vp1 = page1.getViewport({ scale: 1 })
+  /** @type {{ width: number, height: number }[]} */
+  const nativeSizes = Array.from({ length: total }, () => ({
+    width: vp1.width,
+    height: vp1.height,
+  }))
+
+  host.replaceChildren()
+  host.classList.add('is-pdf-reader')
+  if (!host.hasAttribute('tabindex')) host.tabIndex = 0
+
+  /** @type {HTMLElement[]} */
+  const slots = []
+  for (let i = 0; i < total; i++) {
+    const slot = document.createElement('div')
+    slot.className = 'pdf-page-slot'
+    slot.dataset.page = String(i + 1)
+    slots.push(slot)
+    host.appendChild(slot)
+  }
+
+  /** @type {'fit' | 'manual'} */
+  let zoomMode = 'fit'
+  let userScale = 1
+  let current = 1
+  let disposed = false
+  let renderGen = 0
+  let lastHostWidth = 0
+  /** @type {Set<number>} */
+  const rendered = new Set()
+  /** @type {Map<number, number>} */
+  const inflight = new Map()
+  /** @type {Set<number>} */
+  const visible = new Set()
+  /** @type {Set<(state: { current: number, total: number, userScale: number }) => void>} */
+  const listeners = new Set()
+
+  /** CSS target width used only by「合适宽度」auto-fit. */
+  const comfortTargetWidth = () => {
+    const available = Math.max(280, host.clientWidth - 24)
+    return Math.min(available * PDF_COMFORT_WIDTH_RATIO, PDF_COMFORT_PAGE_WIDTH)
+  }
+
+  /** Scale vs实际预览宽度 so the current page lands near comfortTargetWidth. */
+  const computeFitScale = () => {
+    const nativeW = nativeSizes[Math.max(0, current - 1)]?.width || nativeSizes[0].width
+    if (!nativeW) return 1
+    const actualWidth = nativeW * PDF_ACTUAL_PX_PER_POINT
+    return clampPdfUserScale(comfortTargetWidth() / actualWidth)
+  }
+
+  const displaySize = (index) => {
+    const native = nativeSizes[index]
+    // userScale 1 = 实际预览宽度（96/72 CSS px per PDF point）.
+    const scale = userScale * PDF_ACTUAL_PX_PER_POINT
+    return {
+      width: native.width * scale,
+      height: native.height * scale,
+      scale,
+    }
+  }
+
+  const pageCssBox = (index) => {
+    const sized = displaySize(index)
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3)
+    const cssW = Math.max(1, Math.round(sized.width))
+    const cssH = Math.max(1, Math.round(sized.height))
+    // Bitmap maps 1:1 onto device pixels when CSS box = out / dpr.
+    const outW = Math.max(1, Math.round(cssW * dpr))
+    const outH = Math.max(1, Math.round(cssH * dpr))
+    return { cssW: outW / dpr, cssH: outH / dpr, outW, outH, dpr, sized }
+  }
+
+  const applySlotSizes = () => {
+    lastHostWidth = host.clientWidth
+    for (let i = 0; i < total; i++) {
+      const { cssW, cssH } = pageCssBox(i)
+      slots[i].style.width = `${cssW}px`
+      slots[i].style.height = `${cssH}px`
+    }
+  }
+
+  const emitState = () => {
+    opts.onReadingMeta?.({ kind: 'pdf', current, total })
+    const state = { current, total, userScale }
+    for (const cb of listeners) {
+      try {
+        cb(state)
+      } catch {
+        /* ignore subscriber errors */
+      }
+    }
+  }
+
+  const setCurrent = (n) => {
+    const page = Math.min(total, Math.max(1, n))
+    if (page === current) return
+    current = page
+    emitState()
+  }
+
+  const renderPage = async (pageNum) => {
+    const gen = renderGen
+    inflight.set(pageNum, gen)
+    try {
+      const page = await pdf.getPage(pageNum)
+      if (disposed || gen !== renderGen) return
+
+      const unscaled = page.getViewport({ scale: 1 })
+      nativeSizes[pageNum - 1] = { width: unscaled.width, height: unscaled.height }
+      const { cssW, cssH, outW, outH, dpr, sized } = pageCssBox(pageNum - 1)
+      slots[pageNum - 1].style.width = `${cssW}px`
+      slots[pageNum - 1].style.height = `${cssH}px`
+
+      /**
+       * Sharpness rules:
+       * 1) Final bitmap must be exactly outW×outH with CSS = out/dpr (1:1 device
+       *    pixels). Never leave an oversized buffer for the compositor to shrink.
+       * 2) Zoomed out: rasterize ≥ 100% actual @ dpr, then mipmap down to out*.
+       * 3) Zoomed in: mild supersample, then mipmap down (steeper AA edges).
+       */
+      const displayScale = sized.scale
+      const actualScale = PDF_ACTUAL_PX_PER_POINT
+      const targetScale = outW / Math.max(1, unscaled.width)
+      let renderScale =
+        displayScale < actualScale
+          ? Math.max(targetScale, actualScale * dpr)
+          : targetScale * PDF_SUPERSAMPLE
+      const maxPixels = 16_000_000
+      const approxW = unscaled.width * renderScale
+      const approxH = unscaled.height * renderScale
+      if (approxW * approxH > maxPixels) {
+        renderScale *= Math.sqrt(maxPixels / (approxW * approxH))
+      }
+      // Never paint below the 1:1 device-pixel target when budget allows.
+      if (renderScale < targetScale) renderScale = targetScale
+
+      const viewport = page.getViewport({ scale: renderScale })
+      const hi = document.createElement('canvas')
+      hi.width = Math.max(1, Math.floor(viewport.width))
+      hi.height = Math.max(1, Math.floor(viewport.height))
+      const hiCtx = hi.getContext('2d', { alpha: false })
+      if (hiCtx) {
+        hiCtx.imageSmoothingEnabled = true
+        hiCtx.imageSmoothingQuality = 'high'
+      }
+      await page.render({ canvasContext: hiCtx, viewport }).promise
+      if (disposed || gen !== renderGen) return
+
+      const canvas = canvasAtExactPixels(hi, outW, outH)
+      canvas.className = 'pdf-page'
+      canvas.style.width = `${cssW}px`
+      canvas.style.height = `${cssH}px`
+      stampWatermark(canvas, watermarkLabel)
+      slots[pageNum - 1].replaceChildren(canvas)
+      rendered.add(pageNum)
+    } catch {
+      /* page render cancelled / failed — leave slot empty for retry */
+    } finally {
+      if (inflight.get(pageNum) === gen) inflight.delete(pageNum)
+    }
+  }
+
+  const scheduleRender = () => {
+    if (disposed) return
+    /** @type {Set<number>} */
+    const want = new Set()
+    const seed = visible.size > 0 ? visible : new Set([current])
+    for (const p of seed) {
+      for (let d = -PDF_NEAR_PAGES; d <= PDF_NEAR_PAGES; d++) {
+        const n = p + d
+        if (n >= 1 && n <= total) want.add(n)
+      }
+    }
+    for (let d = -PDF_NEAR_PAGES; d <= PDF_NEAR_PAGES; d++) {
+      const n = current + d
+      if (n >= 1 && n <= total) want.add(n)
+    }
+
+    for (const p of [...rendered]) {
+      if (!want.has(p)) {
+        slots[p - 1].replaceChildren()
+        rendered.delete(p)
+      }
+    }
+    for (const p of want) {
+      if (!rendered.has(p) && !inflight.has(p)) void renderPage(p)
+    }
+  }
+
+  const scrollPageIntoView = (pageNum) => {
+    const slot = slots[pageNum - 1]
+    if (!slot) return
+    // Align slot top with the host content top (host padding is 12px).
+    host.scrollTop = Math.max(0, slot.offsetTop - 12)
+  }
+
+  /**
+   * Current page = the slot with the largest visible area inside the host
+   * viewport (not the page touching the top edge). Prefetch IO still uses a
+   * large rootMargin and must not drive the toolbar number.
+   */
+  const updateCurrentFromScroll = () => {
+    if (disposed || slots.length === 0) return
+    const viewTop = host.scrollTop
+    const viewBottom = viewTop + host.clientHeight
+    let bestPage = current
+    let bestVisible = -1
+    for (let i = 0; i < slots.length; i++) {
+      const top = slots[i].offsetTop
+      const bottom = top + slots[i].offsetHeight
+      if (bottom <= viewTop) continue
+      if (top >= viewBottom) break
+      const visible = Math.min(bottom, viewBottom) - Math.max(top, viewTop)
+      // Prefer the later page on ties so a mostly-next-page view advances.
+      if (visible > bestVisible || (visible === bestVisible && i + 1 > bestPage)) {
+        bestVisible = visible
+        bestPage = i + 1
+      }
+    }
+    if (bestVisible >= 0) setCurrent(bestPage)
+  }
+
+  const reflowKeepPage = () => {
+    if (disposed) return
+    renderGen += 1
+    rendered.clear()
+    inflight.clear()
+    for (const slot of slots) slot.replaceChildren()
+    applySlotSizes()
+    scrollPageIntoView(current)
+    scheduleRender()
+    emitState()
+  }
+
+  const gotoPage = (n) => {
+    const page = Math.min(total, Math.max(1, Math.round(Number(n)) || 1))
+    setCurrent(page)
+    scrollPageIntoView(page)
+    // Re-assert after layout/scroll; avoid IO snap-back to the previous page.
+    updateCurrentFromScroll()
+    setCurrent(page)
+    scheduleRender()
+  }
+
+  const zoomIn = () => {
+    zoomMode = 'manual'
+    const next = clampPdfUserScale(userScale * PDF_USER_SCALE_FACTOR)
+    if (next === userScale) return
+    userScale = next
+    reflowKeepPage()
+  }
+
+  const zoomOut = () => {
+    zoomMode = 'manual'
+    const next = clampPdfUserScale(userScale / PDF_USER_SCALE_FACTOR)
+    if (next === userScale) return
+    userScale = next
+    reflowKeepPage()
+  }
+
+  const fitWidth = () => {
+    zoomMode = 'fit'
+    const next = computeFitScale()
+    if (next === userScale) {
+      scrollPageIntoView(current)
+      emitState()
+      return
+    }
+    userScale = next
+    reflowKeepPage()
+  }
+
+  const setUserScale = (n) => {
+    zoomMode = 'manual'
+    const next = clampPdfUserScale(n)
+    if (next === userScale) return
+    userScale = next
+    reflowKeepPage()
+  }
+
+  // Prefetch only — do not drive the toolbar page number from these ratios.
+  const io =
+    typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const pageNum = Number(/** @type {HTMLElement} */ (entry.target).dataset.page)
+              if (!Number.isFinite(pageNum)) continue
+              if (entry.isIntersecting) visible.add(pageNum)
+              else visible.delete(pageNum)
+            }
+            scheduleRender()
+          },
+          {
+            root: host,
+            rootMargin: '150% 0px',
+            threshold: [0, 0.01],
+          },
+        )
+      : null
+  for (const slot of slots) io?.observe(slot)
+
+  const onScroll = () => {
+    updateCurrentFromScroll()
+  }
+  host.addEventListener('scroll', onScroll, { passive: true })
+
+  let resizeTimer = 0
+  const ro =
+    typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          window.clearTimeout(resizeTimer)
+          resizeTimer = window.setTimeout(() => {
+            if (disposed) return
+            if (Math.abs(host.clientWidth - lastHostWidth) < 2) return
+            lastHostWidth = host.clientWidth
+            // Only auto modes follow the pane; manual % stays at实际预览比例.
+            if (zoomMode !== 'fit') return
+            const next = computeFitScale()
+            if (Math.abs(next - userScale) < 0.005) return
+            userScale = next
+            reflowKeepPage()
+          }, 120)
+        })
+      : null
+  ro?.observe(host)
+
+  const onKey = (e) => {
+    if (disposed) return
+    if (isEditableKeyTarget(e.target)) return
+    // Prefer keys when focus is in the viewer / reader chrome, or nowhere special.
+    const active = document.activeElement
+    const inViewer =
+      !active ||
+      active === document.body ||
+      active === host ||
+      host.contains(active) ||
+      Boolean(active instanceof Element && active.closest('.reader-tools'))
+    if (!inViewer) return
+
+    const key = e.key
+    const scrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    if (key === 'PageDown' || (key === ' ' && !e.shiftKey)) {
+      e.preventDefault()
+      host.scrollBy({ top: Math.max(120, host.clientHeight * 0.9), behavior: scrollBehavior })
+    } else if (key === 'PageUp' || (key === ' ' && e.shiftKey)) {
+      e.preventDefault()
+      host.scrollBy({ top: -Math.max(120, host.clientHeight * 0.9), behavior: scrollBehavior })
+    } else if (key === 'Home') {
+      e.preventDefault()
+      gotoPage(1)
+    } else if (key === 'End') {
+      e.preventDefault()
+      gotoPage(total)
+    } else if (key === '+' || key === '=' || key === 'Add') {
+      e.preventDefault()
+      zoomIn()
+    } else if (key === '-' || key === 'Subtract') {
+      e.preventDefault()
+      zoomOut()
+    }
+  }
+  document.addEventListener('keydown', onKey)
+
+  // Default to「合适宽度」(auto), not 100% actual — large pages would overflow.
+  zoomMode = 'fit'
+  userScale = computeFitScale()
+  applySlotSizes()
+  emitState()
+  scheduleRender()
+
+  // Refine non-uniform page sizes in the background (most PDFs are uniform).
+  void (async () => {
+    for (let n = 2; n <= total; n++) {
+      if (disposed) return
+      try {
+        const page = await pdf.getPage(n)
+        if (disposed) return
+        const vp = page.getViewport({ scale: 1 })
+        const prev = nativeSizes[n - 1]
+        if (Math.abs(vp.width - prev.width) > 0.5 || Math.abs(vp.height - prev.height) > 0.5) {
+          nativeSizes[n - 1] = { width: vp.width, height: vp.height }
+          if (!rendered.has(n) && !inflight.has(n)) {
+            const sized = displaySize(n - 1)
+            slots[n - 1].style.width = `${Math.max(1, Math.round(sized.width))}px`
+            slots[n - 1].style.height = `${Math.max(1, Math.round(sized.height))}px`
+          }
+        }
+      } catch {
+        /* ignore measure errors */
+      }
+    }
+  })()
+
+  /** @type {PdfReader} */
+  const reader = {
     kind: 'pdf',
-    onReadingMeta: opts.onReadingMeta,
-  })
-  return pdf.numPages
+    getCurrent: () => current,
+    getTotal: () => total,
+    getUserScale: () => userScale,
+    getZoomBounds: () => ({ min: PDF_USER_SCALE_MIN, max: PDF_USER_SCALE_MAX }),
+    gotoPage,
+    zoomIn,
+    zoomOut,
+    fitWidth,
+    setUserScale,
+    subscribe(cb) {
+      listeners.add(cb)
+      cb({ current, total, userScale })
+      return () => listeners.delete(cb)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      document.removeEventListener('keydown', onKey)
+      host.removeEventListener('scroll', onScroll)
+      io?.disconnect()
+      ro?.disconnect()
+      window.clearTimeout(resizeTimer)
+      renderGen += 1
+      listeners.clear()
+      rendered.clear()
+      inflight.clear()
+      visible.clear()
+      host.classList.remove('is-pdf-reader')
+      if (host._pdfReader === reader) host._pdfReader = null
+      try {
+        pdf.destroy()
+      } catch {
+        /* ignore */
+      }
+    },
+  }
+
+  host._pdfReader = reader
+  host._previewMetaDispose = () => reader.dispose()
+  try {
+    host.focus({ preventScroll: true })
+  } catch {
+    /* ignore */
+  }
+  return reader
 }
 
 /** Render DOCX via docx-preview with a CSS watermark overlay. */
@@ -4198,7 +4808,12 @@ export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内�
  * Dispatch preview by file kind (pdf / docx / xlsx).
  * @param {HTMLElement} host
  * @param {{ id: string, originalName?: string, mimeType?: string }} file
- * @param {string | { watermarkLabel?: string, onReadingMeta?: ReadingMetaHandler }} [watermarkOrOpts]
+ * @param {string | {
+ *   watermarkLabel?: string,
+ *   onReadingMeta?: ReadingMetaHandler,
+ *   onPdfReader?: (reader: PdfReader | null) => void,
+ * }} [watermarkOrOpts]
+ * @returns {Promise<PdfReader | null>}
  */
 export async function openPreview(host, file, watermarkOrOpts = '内部预览') {
   const opts =
@@ -4209,28 +4824,32 @@ export async function openPreview(host, file, watermarkOrOpts = '内部预览') 
   const renderOpts = { onReadingMeta: opts.onReadingMeta }
 
   disposePreviewMeta(host)
-  host.classList.remove('is-office')
+  disposePdfReader(host)
+  host.classList.remove('is-office', 'is-pdf-reader')
   lockPreviewExfiltration(host)
   const kind = filePreviewKind(file)
   const url = contentUrl(file.id)
   if (kind === 'pdf') {
-    await renderPdfPages(host, url, watermarkLabel, renderOpts)
-    return
+    const reader = await renderPdfPages(host, url, watermarkLabel, renderOpts)
+    opts.onPdfReader?.(reader)
+    return reader
   }
+  opts.onPdfReader?.(null)
   if (kind === 'docx') {
     await renderDocxPreview(host, url, watermarkLabel, renderOpts)
-    return
+    return null
   }
   if (kind === 'xlsx') {
     await renderSpreadsheetPreview(host, url, watermarkLabel, renderOpts)
-    return
+    return null
   }
   throw new Error('unsupported_preview')
 }
 
 export function clearPdfPages(host) {
   disposePreviewMeta(host)
-  host.classList.remove('is-office')
+  disposePdfReader(host)
+  host.classList.remove('is-office', 'is-pdf-reader')
   host.replaceChildren()
 }
 
