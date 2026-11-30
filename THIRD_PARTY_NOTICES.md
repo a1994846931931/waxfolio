@@ -40,6 +40,7 @@
 | @types/multer | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @types/node | 类型 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | bootstrap-icons | 同步图标字体到 `public/assets` | MIT | https://github.com/twbs/icons |
+| playwright | README 截图自动化（`npm run screenshots`；优先用本机 Chrome） | Apache-2.0 | https://github.com/microsoft/playwright |
 
 ## 维护说明
 

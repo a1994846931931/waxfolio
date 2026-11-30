@@ -217,6 +217,8 @@
         THREE_DOTS_ICO,
         fetchAuthStatus,
         flashStatus,
+        handleAuthRequired,
+        isAuthRequiredError,
         folderPathMap,
         formatSize,
         formatUserLabel,
@@ -328,7 +330,10 @@
           selected = 'all'
           focusedFileId = null
           treeExp.setWorkspace(getCurrentWorkspaceId())
-          refresh().catch((e) => setStatus(String(e.message || e), true))
+          refresh().catch((e) => {
+            if (handleAuthRequired(e)) return
+            setStatus(String(e.message || e), true)
+          })
         },
       })
 
@@ -421,10 +426,18 @@
         })
 
       function setStatus(text, isError) {
+        if (isError && isAuthRequiredError({ message: String(text || '') })) {
+          handleAuthRequired(new Error('AUTH_REQUIRED'))
+          return
+        }
         flashStatus(els.status, text, isError)
       }
 
       function setMembersStatus(text, isError) {
+        if (isError && isAuthRequiredError({ message: String(text || '') })) {
+          handleAuthRequired(new Error('AUTH_REQUIRED'))
+          return
+        }
         flashStatus(els.membersStatus, text, isError)
       }
 
@@ -2801,7 +2814,10 @@
       Promise.resolve(workspaceReady)
         .catch(() => {})
         .then(() => refresh())
-        .catch((e) => setStatus(String(e.message || e), true))
+        .catch((e) => {
+          if (handleAuthRequired(e)) return
+          setStatus(String(e.message || e), true)
+        })
     </script>
   </body>
 </html>

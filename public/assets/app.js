@@ -439,8 +439,8 @@ export async function listWorkspaces(opts = {}) {
   const res = await fetch(workspacesApiUrl(qs ? `?${qs}` : ''), {
     credentials: 'same-origin',
   })
-  if (!res.ok) throw new Error('workspaces_list_failed')
-  const data = await res.json()
+  const data = await readApiJson(res)
+  if (!res.ok) throw new Error(data.error || 'workspaces_list_failed')
   const workspaces = data.workspaces || []
   if (!opts.includeArchived) cachedWorkspaces = workspaces
   return workspaces
@@ -511,7 +511,7 @@ export async function applyToWorkspace(workspaceId, kind = 'join') {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind }),
   })
-  const data = await res.json().catch(() => ({}))
+  const data = await readApiJson(res)
   if (!res.ok) throw new Error(data.error || 'join_request_failed')
   return data.request
 }
@@ -1598,12 +1598,73 @@ export async function devLogin(role = 'admin') {
   return data
 }
 
+/** Thrown when an API / content request returns 401 AUTH_REQUIRED. */
+export class AuthRequiredError extends Error {
+  constructor(message = 'AUTH_REQUIRED') {
+    super(message)
+    this.name = 'AuthRequiredError'
+    this.code = 'AUTH_REQUIRED'
+  }
+}
+
+/** Detect session expiry / login required from Error, Response, or opaque PDF.js messages. */
+export function isAuthRequiredError(err) {
+  if (!err) return false
+  if (err instanceof AuthRequiredError || err.name === 'AuthRequiredError') return true
+  if (err.code === 'AUTH_REQUIRED') return true
+  if (typeof err.status === 'number' && err.status === 401) return true
+  const msg = String(err.message || err)
+  if (msg === 'AUTH_REQUIRED' || msg.includes('AUTH_REQUIRED')) return true
+  if (/Unexpected server response \(401\)/i.test(msg)) return true
+  if (/\b401\b/.test(msg) && /unauthorized|auth|login|server response/i.test(msg)) return true
+  return false
+}
+
+let authRedirectScheduled = false
+
+/**
+ * Send the user to /login, preserving the current URL for post-login return.
+ * @param {{ reason?: string }} [opts]
+ */
+export function redirectToLogin(opts = {}) {
+  if (authRedirectScheduled) return
+  if (/\/login(\.html)?\/?$/.test(location.pathname)) return
+  authRedirectScheduled = true
+  const returnTo = location.pathname + location.search + location.hash
+  const q = new URLSearchParams()
+  q.set('redirect', returnTo)
+  q.set('auth_error', opts.reason || 'session_expired')
+  location.replace(href(`/login?${q.toString()}`))
+}
+
+/**
+ * If `err` is an auth failure, redirect to login and return true.
+ * Call from catch blocks so raw 401 / AUTH_REQUIRED never surfaces as UI text.
+ * @returns {boolean}
+ */
+export function handleAuthRequired(err) {
+  if (!isAuthRequiredError(err)) return false
+  redirectToLogin({ reason: 'session_expired' })
+  return true
+}
+
+/**
+ * Parse JSON body; throw AuthRequiredError on 401 / AUTH_REQUIRED.
+ * @param {Response} res
+ */
+export async function readApiJson(res) {
+  const data = await res.json().catch(() => ({}))
+  if (res.status === 401 || data?.error === 'AUTH_REQUIRED') {
+    throw new AuthRequiredError()
+  }
+  return data
+}
+
 /** Redirect to login on AUTH_REQUIRED; no-op in open mode. */
 export async function ensureAuthenticated() {
   const status = await fetchAuthStatus()
   if (status.mode === 'open' || status.authenticated) return status
-  const redirect = encodeURIComponent(location.pathname + location.search)
-  location.replace(href(`/login?redirect=${redirect}`))
+  redirectToLogin({ reason: 'AUTH_REQUIRED' })
   return status
 }
 
@@ -2073,7 +2134,7 @@ export async function listFiles(opts = {}) {
   else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
   const res = await fetch(apiUrl(qs ? `?${qs}` : ''), { credentials: 'same-origin' })
-  const data = await res.json().catch(() => ({}))
+  const data = await readApiJson(res)
   if (!res.ok) throw new Error(data.error || 'list_failed')
   return data.files || []
 }
@@ -2087,7 +2148,7 @@ export async function listFolders(opts = {}) {
   else if (opts.trash === 'all') params.set('trash', 'all')
   const qs = params.toString()
   const res = await fetch(foldersApiUrl(qs ? `?${qs}` : ''), { credentials: 'same-origin' })
-  const data = await res.json().catch(() => ({}))
+  const data = await readApiJson(res)
   if (!res.ok) throw new Error(data.error || 'folders_list_failed')
   return data.folders || []
 }
@@ -2164,10 +2225,25 @@ export async function purgeFolder(id) {
 }
 
 export async function getFile(id) {
-  const res = await fetch(apiUrl(`/${id}`))
-  const data = await res.json().catch(() => ({}))
+  const res = await fetch(apiUrl(`/${id}`), { credentials: 'same-origin' })
+  const data = await readApiJson(res)
   if (!res.ok) throw new Error(data.error || 'get_failed')
   return data.file
+}
+
+/**
+ * SPA pages stay open after the cookie expires. Cheap gate before opaque loaders (PDF.js).
+ * Content 401s are still mapped via isAuthRequiredError as a backstop.
+ */
+async function assertSessionAlive() {
+  try {
+    const status = await fetchAuthStatus()
+    if (status.mode === 'open' || status.authenticated) return
+    throw new AuthRequiredError()
+  } catch (e) {
+    if (isAuthRequiredError(e)) throw e
+    // Auth status unreachable — let the content request surface the real failure.
+  }
 }
 
 /** Humanize upload / classify error codes from POST /api/files. */
@@ -4301,6 +4377,7 @@ export async function renderPdfPages(host, url, watermarkLabel = '内部预览',
     }
   } catch (err) {
     destroyPdfQuiet(pdf)
+    if (isAuthRequiredError(err)) throw new AuthRequiredError()
     throw err
   }
   const total = pdf.numPages
@@ -4755,6 +4832,7 @@ export async function renderDocxPreview(host, url, watermarkLabel = '内部预�
   previewStatus(host, '加载中…')
   const docx = await loadDocxPreview()
   const res = await fetch(url, { credentials: 'same-origin' })
+  if (res.status === 401) throw new AuthRequiredError()
   if (!res.ok) throw new Error('read_failed')
   const buf = await res.arrayBuffer()
 
@@ -4792,6 +4870,7 @@ export async function renderSpreadsheetPreview(host, url, watermarkLabel = '内�
   previewStatus(host, '加载中…')
   const XLSX = await loadXlsx()
   const res = await fetch(url, { credentials: 'same-origin' })
+  if (res.status === 401) throw new AuthRequiredError()
   if (!res.ok) throw new Error('read_failed')
   const buf = await res.arrayBuffer()
   const wb = XLSX.read(buf, { type: 'array', cellStyles: false })
@@ -4872,6 +4951,8 @@ export async function openPreview(host, file, watermarkOrOpts = '内部预览') 
   lockPreviewExfiltration(host)
   const kind = filePreviewKind(file)
   const url = contentUrl(file.id)
+  // Catch idle session expiry before PDF.js (opaque 401) or Office fetches.
+  await assertSessionAlive()
   if (kind === 'pdf') {
     const reader = await renderPdfPages(host, url, watermarkLabel, renderOpts)
     opts.onPdfReader?.(reader)

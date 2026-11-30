@@ -130,6 +130,7 @@
         getCurrentWorkspaceId,
         getDocumentIdFromUrl,
         getFile,
+        handleAuthRequired,
         href,
         listFiles,
         listFolders,
@@ -532,6 +533,7 @@
           if (seq !== renderSeq) return
         } catch (e) {
           if (seq !== renderSeq) return
+          if (handleAuthRequired(e)) return
           hidePdfTools()
           clearPreview(els.pdfHost)
           els.docMeta.hidden = false
@@ -628,7 +630,10 @@
       }
 
       els.refreshBtn.addEventListener('click', () => {
-        refresh().catch((e) => alert(String(e.message || e)))
+        refresh().catch((e) => {
+          if (handleAuthRequired(e)) return
+          alert(String(e.message || e))
+        })
       })
 
       els.sideSearch.addEventListener('input', () => {
@@ -660,6 +665,7 @@
           await listWorkspaces()
           showWorkspaceGate(getCachedWorkspace(wsId))
         } catch (e) {
+          if (handleAuthRequired(e)) return
           alert(String(e.message || e))
           els.workspaceApplyBtn.disabled = false
           els.workspaceApplyBtn.textContent = '申请加入'
@@ -675,6 +681,7 @@
           await listWorkspaces()
           showWorkspaceGate(getCachedWorkspace(wsId))
         } catch (e) {
+          if (handleAuthRequired(e)) return
           alert(String(e.message || e))
           els.workspaceApplyAdminBtn.disabled = false
           els.workspaceApplyAdminBtn.textContent = '申请成为工作区管理员'
@@ -690,7 +697,10 @@
           // setCurrentWorkspaceId already drops `d` when ws changes.
           showDesert(true, { clearLink: true })
           treeExp.setWorkspace(getCurrentWorkspaceId())
-          refresh().catch((e) => alert(String(e.message || e)))
+          refresh().catch((e) => {
+            if (handleAuthRequired(e)) return
+            alert(String(e.message || e))
+          })
         },
       })
       fetchPublicConfig()
@@ -731,11 +741,13 @@
                 }
                 const again = files.find((x) => x.id === want) || meta
                 openFile(again)
-              } catch {
+              } catch (e) {
+                if (handleAuthRequired(e)) return
                 showDeepLinkFailed()
               }
             })
             .catch((e) => {
+              if (handleAuthRequired(e)) return
               els.treeEmpty.hidden = false
               els.treeEmpty.textContent = `加载失败：${e.message || e}`
             })
