@@ -6,7 +6,7 @@ export const PRODUCT_TAGLINE = 'a sealed reader'
 /** Default mark (folio + seal); superseded by settings brand logo when set. */
 export const PRODUCT_LOGO_PATH = './assets/favicon.svg'
 /** Shown in About; keep in sync with package.json when bumping. */
-export const APP_VERSION = '0.9.0'
+export const APP_VERSION = '0.9.1'
 
 export function publicPrefix() {
   const path = location.pathname.replace(/\/+$/, '')
